@@ -1,0 +1,84 @@
+{
+  "host": "192.168.50.1",
+  "devdir": "/customer/orbbeccap",
+  "device": {
+    "serial": "AK72B6100Y3",
+    "label": "OC3010 头戴",
+    "role": "0",
+    "role_name": "头戴",
+    "version": "0.4.7",
+    "manifest": "0.4.7",
+    "uptime": "18342.7",
+    "load": "1.84 1.52 1.39",
+    "now": "2026-12-03 14:20:11",
+    "ip": "192.168.50.1",
+    "identity": "通过",
+    "id_name": "OC3010",
+    "id_uuid": "3f2a1b4c-1111-2222-3333-444455556666",
+    "id_serial": "AK72B6100Y3",
+    "cust_free_mb": 221,
+    "sd_mounted": false,
+    "capd": true,
+    "ampfix": true,
+    "mute": false,
+    "play_cmd": "",
+    "sound_count": 41,
+    "need_task": true,
+    "year": 2026,
+    "postdeploy": true,
+    "out_dir": "/mnt/sdcard/datacollect/videos",
+    "out_mount": "/mnt/sdcard"
+  },
+  "findings": [
+    {
+      "id": "sd_absent",
+      "cat": "录制",
+      "sev": "blocker",
+      "sev_label": "阻断",
+      "title": "没有可用的 SD 卡（/mnt/sdcard 未挂载）",
+      "detail": "录制输出固定写到 /mnt/sdcard/datacollect/videos。没有挂载点时录制必然失败，这是最常见、最直接的原因。",
+      "impact": "阻断：无法录制",
+      "evidence": ["/dev/mmcblk* 无可用分区", "mount 输出：无 /mnt/sdcard", "mmc 设备：未枚举"],
+      "causes": ["卡没插到位", "卡槽/排线故障", "卡不是 exFAT 或已损坏", "卡被识别但没有自动挂载"],
+      "fixes": [],
+      "steps": [
+        "优先换一张已知正常的 exFAT 卡（建议 64G+ Class10）",
+        "有分区但未挂载：可点“挂载 SD 卡”；仍失败查 dmesg mmc 报错",
+        "完全没有 mmc 设备：查卡槽/排线，按硬件处理"
+      ]
+    },
+    {
+      "id": "playback_ok_silent",
+      "cat": "放音",
+      "sev": "info",
+      "sev_label": "提示",
+      "title": "软件放音已成功，若现场无声优先查硬件",
+      "detail": "日志显示 MI_AO 调用返回 0，代表音频已送进内核；这不等于喇叭真的发声。",
+      "impact": "提示：软件链路正常",
+      "evidence": ["最近放音：err_taskid.wav → 0"],
+      "causes": ["喇叭插头松/排线断", "功放供电异常", "喇叭损坏"],
+      "fixes": [],
+      "steps": ["检查喇叭连接器与排线", "与同型号好机交叉换喇叭/主板验证"]
+    },
+    {
+      "id": "rec_key_pending",
+      "cat": "录制",
+      "sev": "info",
+      "sev_label": "提示",
+      "title": "存在待处理的录制按键标记",
+      "detail": "rec_key.start_pending 表示有一次按键尚未被消费。可能是历史测试残留。",
+      "impact": "提示：一般无影响",
+      "evidence": ["/tmp/orbbeccap/rec_key.start_pending 存在"],
+      "causes": ["未归纳"],
+      "fixes": [],
+      "steps": ["重启设备即可清除（/tmp 为内存盘）"]
+    }
+  ],
+  "verdict": {
+    "sound": "最近一次放音调用成功（err_taskid.wav，返回 0）。软件放音链路正常；若现场仍无声，优先查喇叭/功放/排线硬件。",
+    "record": "未检测到 SD 卡（/mnt/sdcard 未挂载），录制必然不可用，这是直接原因。"
+  },
+  "scores": { "放音": 98, "录制": 68, "系统": 100, "存储": 100, "网络": 100 },
+  "overall": 88,
+  "generated": "2026-12-03 14:20:11"
+}

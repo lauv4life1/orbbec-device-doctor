@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070c16">
+<title>OrbbecCap 设备医生 · 手机版</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <b>OrbbecCap 设备医生</b>
+      <small>手机版 · 只读体检</small>
+    </div>
+  </div>
+  <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
+</header>
+
+<nav class="tabbar">
+  <button class="tabbtn active" data-tab="doctor">设备体检</button>
+  <button class="tabbtn" data-tab="inv">身份核验</button>
+  <button class="tabbtn" data-tab="upg">升级设备</button>
+</nav>
+
+<main id="app">
+  <!-- 连接页 -->
+  <section id="connectScreen">
+    <div class="hero">
+      <h1>手机连设备<br>三步做体检</h1>
+      <p>手机开热点让设备连入，或直接连设备 AP；填好 IP 就能读取问题点。</p>
+    </div>
+
+    <div class="card">
+      <label class="field">
+        <span>设备 IP</span>
+        <input id="ipInput" inputmode="decimal" autocomplete="off"
+               placeholder="例如 192.168.50.1" value="192.168.50.1">
+      </label>
+      <div class="chips">
+        <button class="chip" data-ip="192.168.50.1">头戴 192.168.50.1</button>
+        <button class="chip" data-ip="192.168.60.1">腕表 192.168.60.1</button>
+      </div>
+      <label class="field">
+        <span>设备密码</span>
+        <input id="pwInput" type="password" autocomplete="off" placeholder="默认 cyber2077">
+      </label>
+      <button class="btn primary block" id="connectBtn">
+        <span>连接并体检</span>
+      </button>
+      <button class="btn ghost block" id="scanBtn">
+        <span>自动发现同一网络里的设备</span>
+      </button>
+      <div id="scanResult" class="scanlist"></div>
+    </div>
+
+    <div class="card">
+      <div class="rowhead">
+        <h3>给 iPhone 用（局域网共享）</h3>
+        <span class="muted" id="lanState">未开启</span>
+      </div>
+      <p class="muted" style="font-size:12px;margin:8px 0">
+        开启后，iPhone 浏览器打开下面的地址即可操作。需与本机在同一 Wi-Fi 或热点，用完可关闭。
+      </p>
+      <div id="lanInfo" class="hidden">
+        <div class="lanrow"><span>地址</span><code id="lanUrl">—</code></div>
+        <div class="lanrow"><span>访问码</span><b id="lanPin">—</b></div>
+      </div>
+      <button class="btn ghost block" id="lanBtn">开启局域网共享</button>
+    </div>
+
+    <div class="card hint">
+      <h3>两种联网方式</h3>
+      <p><b>手机热点：</b>手机开热点 → 设备 Wi-Fi 连到该热点 → 回到这里点“自动发现”。</p>
+      <p><b>设备 AP：</b>手机连设备热点（头戴 SSID 见机身标签，密码 cyber6688）→ IP 填 192.168.50.1。</p>
+      <p class="muted">体检只读；修复需在弹窗里勾选并二次确认。</p>
+    </div>
+
+    <div class="recent" id="recentWrap">
+      <h3>最近连接</h3>
+      <div id="recentList"></div>
+    </div>
+  </section>
+
+  <!-- 身份核验页 -->
+  <section id="invScreen" class="hidden">
+    <div class="hero small">
+      <h1>设备身份核验</h1>
+      <p>手机热点或设备 AP 连上后，查询编号、序列号、版本，定位“验证异常”。</p>
+    </div>
+
+    <div class="card">
+      <label class="field">
+        <span>设备密码</span>
+        <input id="invPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
+      </label>
+      <button class="btn primary block" id="invScanBtn">扫描本网段设备</button>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">
+        自动扫描手机当前所处网段（含热点），逐台读取身份信息，无需手填 IP。
+      </p>
+    </div>
+
+    <div class="card hint">
+      <h3>核验什么</h3>
+      <p><b>编号：</b>OC/CWL/CWR 等前缀与数字格式，OC000 代表未配号。</p>
+      <p><b>序列号：</b>身份文件里的 serial_id 与主板 /product/serial_number 是否一致。</p>
+      <p><b>身份 ID：</b>suit_id / device_id 是否为合法 UUID、是否全零。</p>
+      <p><b>版本：</b>头戴读 current 链接与 manifest；腕部读 VERSION / OTA 安装版本。</p>
+      <p class="muted">全部只读；查不到身份时会明确标“身份文件缺失”，不会写设备。</p>
+    </div>
+
+    <div id="invSummaryWrap" class="hidden">
+      <div class="sec-title"><h2>核验结果</h2><span class="muted" id="invSummary"></span></div>
+      <div id="invList"></div>
+      <div id="invErrors" class="invErrors"></div>
+    </div>
+  </section>
+
+  <!-- 升级页 -->
+  <section id="upgScreen" class="hidden">
+    <div class="hero small">
+      <h1>整机升级</h1>
+      <p>已内置供应商升级包：连上设备，点一次“一键升级”即可。</p>
+    </div>
+
+    <div class="card">
+      <div class="rowhead">
+        <h3>1. 升级包</h3>
+        <span class="muted" id="upgPkgState">未加载</span>
+      </div>
+      <p class="muted" id="upgPkgHint" style="font-size:12px;margin:8px 0">
+        正在检查内置升级包…
+      </p>
+      <button class="btn ghost block" id="upgPickBtn">更换升级包（zip）</button>
+      <div id="upgManual" class="hidden">
+        <label class="field">
+          <span>升级包路径</span>
+          <input id="upgZipPath" autocomplete="off" placeholder="/sdcard/Download/OrbbecCap-Release-x.y.z.zip">
+        </label>
+        <button class="btn ghost block" id="upgLoadBtn">按路径加载</button>
+      </div>
+      <div id="upgPkgInfo" class="lanrow hidden"><span>包版本</span><b id="upgPkgVer">—</b></div>
+    </div>
+
+    <div class="card">
+      <div class="rowhead">
+        <h3>2. 检查设备</h3>
+        <span class="muted" id="upgDevState">未检查</span>
+      </div>
+      <label class="field">
+        <span>设备 IP</span>
+        <input id="upgIp" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.50.1">
+      </label>
+      <label class="field">
+        <span>设备密码</span>
+        <input id="upgPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
+      </label>
+      <button class="btn ghost block" id="upgCheckBtn">检查连接（只读）</button>
+      <div id="upgDevInfo" class="lanrow hidden"><span>设备</span><b id="upgDevText">—</b></div>
+    </div>
+
+    <div class="card">
+      <div class="rowhead"><h3>3. 一键升级</h3><span class="muted" id="upgRunState">待执行</span></div>
+      <p class="muted" style="font-size:12px;margin:8px 0">
+        点一下会自动检查设备，弹窗确认后开始。设备会重启，过程约 5–15 分钟；
+        保留身份与校准。SD 卡需为 exFAT 且空间充足。
+        期间保持屏幕常亮，不要断开热点或断电。首次使用建议先在备用机验证。
+      </p>
+      <button class="btn danger block" id="upgStartBtn" disabled>一键升级</button>
+    </div>
+
+    <div class="card hidden" id="upgLogCard">
+      <div class="rowhead"><h3>升级进度</h3><span class="muted" id="upgPhase">—</span></div>
+      <pre class="upglog" id="upgLog"></pre>
+    </div>
+  </section>
+
+  <!-- 结果页 -->
+  <section id="resultScreen" class="hidden">
+    <div class="card device">
+      <div class="devhead">
+        <div>
+          <h2 id="devLabel">设备</h2>
+          <p class="muted" id="devMeta">—</p>
+        </div>
+        <span class="badge" id="devIdentity">身份</span>
+      </div>
+      <div class="devgrid">
+        <div><span>SN</span><b id="devSn">—</b></div>
+        <div><span>版本</span><b id="devVer">—</b></div>
+        <div><span>角色</span><b id="devRole">—</b></div>
+        <div><span>IP</span><b id="devIp">—</b></div>
+      </div>
+    </div>
+
+    <div class="card scorecard">
+      <div class="ringwrap">
+        <svg viewBox="0 0 120 120" class="ring">
+          <circle class="track" cx="60" cy="60" r="54"></circle>
+          <circle id="ringArc" class="arc" cx="60" cy="60" r="54"></circle>
+        </svg>
+        <div class="scoretxt"><b id="scoreVal">--</b><small>健康分</small></div>
+      </div>
+      <div class="sumline" id="sumLine">—</div>
+      <div class="bars" id="bars"></div>
+    </div>
+
+    <div class="verdicts">
+      <div class="vcard sound"><b>放音结论</b><p id="vSound">—</p></div>
+      <div class="vcard record"><b>录制结论</b><p id="vRecord">—</p></div>
+    </div>
+
+    <div class="sec-title"><h2>问题清单</h2><span class="muted" id="findCount"></span></div>
+    <div id="findings"></div>
+
+    <div class="sec-title"><h2>设备数据</h2></div>
+    <div class="card kv" id="devData"></div>
+  </section>
+</main>
+
+<!-- 底部操作条 -->
+<footer class="actionbar hidden" id="actionBar">
+  <button class="btn primary" id="repairBtn">一键修复</button>
+  <button class="btn ghost" id="reportBtn">导出报告</button>
+  <button class="btn ghost" id="recheckBtn">重新体检</button>
+</footer>
+
+<footer class="actionbar hidden" id="invBar">
+  <button class="btn primary" id="invReportBtn">导出核验报告</button>
+  <button class="btn ghost" id="invAgainBtn">再查一次</button>
+</footer>
+
+<!-- 进度浮层 -->
+<div class="progress hidden" id="progress">
+  <div class="pcard">
+    <div class="pspin"></div>
+    <div class="ptext">
+      <b id="pTitle">正在连接…</b>
+      <div class="plog" id="pLog"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 修复弹层 -->
+<div class="sheetwrap hidden" id="repairSheet">
+  <div class="sheet">
+    <div class="sheetbar"><h2>一键修复</h2><button class="close" data-close="repairSheet">✕</button></div>
+    <div class="sheetbody">
+      <p class="muted">只勾选确认要执行的动作。默认只开安全项；重启/清日志默认关闭。</p>
+      <div id="fixList"></div>
+      <div id="extraList"></div>
+      <label class="confirmline">
+        <input type="checkbox" id="repConfirm">
+        <span>我已确认设备处于可维修状态，并允许写入上述改动</span>
+      </label>
+    </div>
+    <div class="sheetfoot">
+      <button class="btn ghost" data-close="repairSheet">取消</button>
+      <button class="btn danger" id="repairExec" disabled>执行修复</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修复结果弹层 -->
+<div class="sheetwrap hidden" id="repairResult">
+  <div class="sheet">
+    <div class="sheetbar"><h2>修复结果</h2><button class="close" data-close="repairResult">✕</button></div>
+    <div class="sheetbody" id="repairResultBody"></div>
+    <div class="sheetfoot"><button class="btn primary" data-close="repairResult">知道了</button></div>
+  </div>
+</div>
+
+<!-- 升级确认弹层 -->
+<div class="sheetwrap hidden" id="upgConfirmSheet">
+  <div class="sheet">
+    <div class="sheetbar"><h2>确认升级</h2><button class="close" data-close="upgConfirmSheet">✕</button></div>
+    <div class="sheetbody" id="upgConfirmBody"></div>
+    <div class="sheetfoot" style="display:flex;gap:10px">
+      <button class="btn ghost" style="flex:1" data-close="upgConfirmSheet">取消</button>
+      <button class="btn danger" style="flex:1" id="upgConfirmGo">确认升级</button>
+    </div>
+  </div>
+</div>
+
+<!-- 升级结果弹层 -->
+<div class="sheetwrap hidden" id="upgResult">
+  <div class="sheet">
+    <div class="sheetbar"><h2 id="upgResultTitle">升级结果</h2><button class="close" data-close="upgResult">✕</button></div>
+    <div class="sheetbody" id="upgResultBody"></div>
+    <div class="sheetfoot"><button class="btn primary" data-close="upgResult">知道了</button></div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

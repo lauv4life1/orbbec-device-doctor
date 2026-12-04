@@ -1,0 +1,62 @@
+{
+  "items": [
+    {
+      "host": "192.168.50.1",
+      "via": "直连",
+      "kind": "head",
+      "kind_name": "头戴",
+      "name": "OC3010",
+      "serial": "AK72B6100Y3",
+      "serial_id": "AK72B6100Y3",
+      "suit_id": "7c9e5a8e-3b21-4d64-9f0e-2a1b3c4d5e6f",
+      "device_id": "3f2a1b4c-1111-2222-3333-444455556666",
+      "version": "2026.11.28-rc3",
+      "idfile": "/customer/cyber-cap/device_id.json",
+      "issues": [],
+      "ok": true,
+      "checked": "2026-12-03 15:20:41"
+    },
+    {
+      "host": "192.168.50.23",
+      "via": "头戴跳板",
+      "kind": "wrist",
+      "kind_name": "腕部",
+      "name": "OC000",
+      "serial": "AK72B6100Z9",
+      "serial_id": "AK72B6100Z9",
+      "suit_id": "00000000-0000-0000-0000-000000000000",
+      "device_id": "00000000-0000-0000-0000-000000000000",
+      "version": "1.8.4",
+      "idfile": "/customer/cyber-wrist/device_id.json",
+      "issues": [
+        { "level": "error", "text": "未配号：编号 OC000 为出厂占位，平台会判“验证异常”" },
+        { "level": "error", "text": "suit_id / device_id 为全零 UUID，未写入真实身份" }
+      ],
+      "ok": false,
+      "checked": "2026-12-03 15:20:44"
+    },
+    {
+      "host": "192.168.50.31",
+      "via": "头戴跳板",
+      "kind": "head",
+      "kind_name": "头戴",
+      "name": "CC2048",
+      "serial": "AK72B6100A7",
+      "serial_id": "AK72B610A7",
+      "suit_id": "9a1f0c33-58bd-4a72-8e0d-5c6b7a8f9d10",
+      "device_id": "b7c2d4e6-2222-4333-9444-556677889900",
+      "version": "2026.11.20",
+      "idfile": "/customer/cyber-cap/device_id.json",
+      "issues": [
+        { "level": "error", "text": "身份序列号与主板不一致（身份 AK72B610A7 / 主板 AK72B6100A7）" }
+      ],
+      "ok": false,
+      "checked": "2026-12-03 15:20:47"
+    }
+  ],
+  "errors": [
+    { "host": "192.168.50.44", "error": "SSH 连接超时（可能不在线或热点隔离）" }
+  ],
+  "mode": "scan",
+  "checked": "2026-12-03 15:20:48"
+}

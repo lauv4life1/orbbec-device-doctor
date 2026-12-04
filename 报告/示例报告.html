@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OrbbecCap 设备体检报告 · 10.106.18.254</title>
+<style>
+:root{--bg:#0b1020;--card:#141c2e;--line:#243049;--txt:#e6edf7;--dim:#93a4bf;--accent:#22d3ee}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1000px 600px at 20% -10%,#16324a 0,var(--bg) 55%);
+color:var(--txt);font:14px/1.6 "Microsoft YaHei","Segoe UI",sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 22px 60px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.brand{font-size:13px;letter-spacing:3px;color:var(--accent)}
+h1{margin:6px 0 2px;font-size:26px}
+.meta{color:var(--dim);font-size:12px}
+.hero{display:grid;grid-template-columns:190px 1fr;gap:18px;margin:22px 0}
+.ring{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;
+display:flex;flex-direction:column;align-items:center;justify-content:center}
+.gauge{width:130px;height:130px;border-radius:50%;display:grid;place-items:center;
+background:conic-gradient(#f59e0b 88%,#1f2a40 0)}
+.gauge i{width:104px;height:104px;border-radius:50%;background:var(--card);display:grid;place-items:center;
+font-style:normal;font-size:34px;font-weight:700;color:#f59e0b}
+.ring small{color:var(--dim);margin-top:8px}
+.verdicts{display:grid;gap:12px}
+.v{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.v b{display:block;font-size:12px;color:var(--dim);letter-spacing:1px;margin-bottom:4px}
+.v.sound{border-left:4px solid #22d3ee} .v.record{border-left:4px solid #a78bfa}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:18px 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.ticon{font-size:18px;color:var(--accent)} .tname{font-weight:600;margin:2px 0 8px}
+.tbar{height:6px;background:#1f2a40;border-radius:6px;overflow:hidden}
+.tbar i{display:block;height:100%;border-radius:6px}
+.tscore{font-size:20px;font-weight:700;margin-top:6px}
+.tcnt{font-size:11px;color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:16px 0}
+.card h2{margin:0 0 12px;font-size:16px}
+table.info{width:100%;border-collapse:collapse;font-size:13px}
+table.info td{padding:6px 8px;border-bottom:1px dashed #22304a}
+table.info td:first-child{color:var(--dim);width:130px}
+.finding{background:var(--card);border:1px solid var(--line);border-left:4px solid #64748b;
+border-radius:14px;padding:16px 18px;margin:12px 0}
+.finding.blocker{border-left-color:#ff4d5e} .finding.warn{border-left-color:#ffb020}
+.finding.info{border-left-color:#38bdf8}
+.fhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fhead h3{margin:0;font-size:16px;flex:1}
+.cat{color:var(--dim);font-size:12px;border:1px solid var(--line);padding:2px 8px;border-radius:20px}
+.chip{font-size:11px;padding:2px 9px;border-radius:20px;color:#0b1020;font-weight:700}
+.chip.blocker{background:#ff4d5e} .chip.warn{background:#ffb020} .chip.info{background:#38bdf8}
+.detail{margin:10px 0 6px;color:#cfd9ea}
+.impact{font-size:12px;color:var(--dim)}
+.cols{display:grid;grid-template-columns:1.1fr 1fr;gap:18px;margin-top:12px}
+h4{margin:10px 0 6px;font-size:12px;color:var(--accent);letter-spacing:1px}
+pre{background:#0c1526;border:1px solid #1e2b42;border-radius:8px;padding:8px 10px;
+white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,monospace;color:#9fb3d1;margin:6px 0}
+ul,ol{margin:4px 0;padding-left:20px;color:#c4d0e2} li{margin:3px 0}
+.fixlist{margin-top:10px;font-size:12px;color:var(--dim)}
+.fix{display:inline-block;margin:4px 6px 0 0;padding:3px 9px;border-radius:20px;
+border:1px solid var(--line);background:#0f1a2d;color:#cfd9ea}
+.fix.safe{border-color:#22c55e;color:#86efac} .fix.confirm{border-color:#f59e0b;color:#fcd34d}
+table.rep{width:100%;border-collapse:collapse;font-size:13px}
+table.rep th,table.rep td{padding:8px;border-bottom:1px solid #22304a;text-align:left}
+td.ok{color:#4ade80;font-weight:700} td.bad{color:#f87171;font-weight:700}
+.foot{margin-top:26px;color:var(--dim);font-size:11px;border-top:1px solid var(--line);padding-top:14px}
+@media (max-width:900px){.hero{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}
+.cols{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<div class="top">
+  <div><div class="brand">ORBBECCAP · DEVICE DOCTOR</div>
+  <h1>设备体检报告</h1>
+  <div class="meta">目标 10.106.18.254 · 生成 2026-12-03 14:16:18 · 设备时间 Thu Dec 3 06:16:14 UTC 2026</div></div>
+  <div class="meta">序列号 AK72B6100Y3 · 编号 OC3010 · 版本 versions/0.4.7</div>
+</div>
+<div class="hero">
+  <div class="ring"><div class="gauge" style="background:conic-gradient(#f59e0b 88%,#1f2a40 0)">
+    <i>88</i></div><small>健康分 / 100</small></div>
+  <div class="verdicts">
+    <div class="v sound"><b>放音结论</b>最近一次放音调用成功（err_taskid.wav，返回 0）。软件放音链路正常；若现场仍无声，优先查喇叭/功放/排线硬件。</div>
+    <div class="v record"><b>录制结论</b>未检测到 SD 卡（/mnt/sdcard 未挂载），录制必然不可用，这是直接原因。</div>
+    <div class="v"><b>设备概览</b>头戴 · versions/0.4.7 · 负载 11.61 11.46 11.15 · /customer 剩余 7 MB</div>
+  </div>
+</div>
+<div class="tiles">
+        <div class="tile">
+          <div class="ticon">♪</div>
+          <div class="tname">放音</div>
+          <div class="tbar"><i style="width:98%;background:#22c55e"></i></div>
+          <div class="tscore" style="color:#22c55e">98</div>
+          <div class="tcnt">0 项待处理</div>
+        </div>
+        <div class="tile">
+          <div class="ticon">●</div>
+          <div class="tname">录制</div>
+          <div class="tbar"><i style="width:68%;background:#ef4444"></i></div>
+          <div class="tscore" style="color:#ef4444">68</div>
+          <div class="tcnt">2 项待处理</div>
+        </div>
+        <div class="tile">
+          <div class="ticon">⚙</div>
+          <div class="tname">系统</div>
+          <div class="tbar"><i style="width:100%;background:#22c55e"></i></div>
+          <div class="tscore" style="color:#22c55e">100</div>
+          <div class="tcnt">0 项待处理</div>
+        </div>
+        <div class="tile">
+          <div class="ticon">▤</div>
+          <div class="tname">存储</div>
+          <div class="tbar"><i style="width:100%;background:#22c55e"></i></div>
+          <div class="tscore" style="color:#22c55e">100</div>
+          <div class="tcnt">0 项待处理</div>
+        </div>
+        <div class="tile">
+          <div class="ticon">≋</div>
+          <div class="tname">网络</div>
+          <div class="tbar"><i style="width:100%;background:#22c55e"></i></div>
+          <div class="tscore" style="color:#22c55e">100</div>
+          <div class="tcnt">0 项待处理</div>
+        </div></div>
+<div class="card"><h2>设备信息</h2>
+<table class="info">
+<tr><td>序列号</td><td>AK72B6100Y3</td><td>设备编号</td><td>OC3010</td></tr>
+<tr><td>角色</td><td>头戴</td><td>当前版本</td><td>versions/0.4.7</td></tr>
+<tr><td>安装目录</td><td>/customer/orbbeccap</td><td>身份校验</td><td>通过</td></tr>
+<tr><td>运行时长</td><td>2993.52</td><td>负载</td><td>11.61 11.46 11.15</td></tr>
+<tr><td>SD 卡</td><td>未挂载</td><td>ego_capd</td><td>运行中</td></tr>
+<tr><td>功放模块</td><td>已加载</td><td>静音标记</td><td>无</td></tr>
+<tr><td>play_command</td><td>空（正确）</td><td>提示音文件</td><td>41 个</td></tr>
+<tr><td>要求任务 ID</td><td>是</td><td>设备年份</td><td>2026</td></tr>
+</table></div>
+<div class="card"><h2>问题清单（3 项）</h2>
+<div class="meta">按严重程度排序：阻断 → 警告 → 提示</div></div>
+
+        <section class="finding blocker">
+          <div class="fhead"><span class="chip blocker">阻断</span>
+            <h3>没有可用的 SD 卡（/mnt/sdcard 未挂载）</h3><span class="cat">录制</span></div>
+          <p class="detail">录制输出固定写到 /mnt/sdcard/datacollect/videos。没有挂载点时录制必然失败，这是最常见、最直接的原因。</p>
+          <div class="impact">阻断：无法录制</div>
+          <div class="cols">
+            <div><h4>证据</h4><pre>/dev/mmcblk* 无可用分区</pre><pre>mount 输出：无 /mnt/sdcard</pre><pre>mmc 设备：未枚举</pre></div>
+            <div><h4>可能原因</h4><ul><li>卡没插到位</li><li>卡槽/排线故障</li><li>卡不是 exFAT 或已损坏</li><li>卡被识别但没有自动挂载</li></ul><h4>处理步骤</h4><ol><li>优先换一张已知正常的 exFAT 卡（建议 64G+ Class10）</li><li>有分区但未挂载：可点“挂载 SD 卡”；仍失败查 dmesg mmc 报错</li><li>完全没有 mmc 设备：查卡槽/排线，按硬件处理</li></ol></div>
+          </div>
+          
+        </section>
+        <section class="finding info">
+          <div class="fhead"><span class="chip info">提示</span>
+            <h3>软件放音已成功，若现场无声优先查硬件</h3><span class="cat">放音</span></div>
+          <p class="detail">日志显示 MI_AO 调用返回 0，代表音频已送进内核；这不等于喇叭真的发声。</p>
+          <div class="impact">提示：软件链路正常</div>
+          <div class="cols">
+            <div><h4>证据</h4><pre>最近放音：err_taskid.wav → 0</pre></div>
+            <div><h4>可能原因</h4><ul><li>喇叭插头松/排线断</li><li>功放供电异常</li><li>喇叭损坏</li></ul><h4>处理步骤</h4><ol><li>检查喇叭连接器与排线</li><li>与同型号好机交叉换喇叭/主板验证</li></ol></div>
+          </div>
+          
+        </section>
+        <section class="finding info">
+          <div class="fhead"><span class="chip info">提示</span>
+            <h3>存在待处理的录制按键标记</h3><span class="cat">录制</span></div>
+          <p class="detail">rec_key.start_pending 表示有一次按键尚未被消费。可能是历史测试残留。</p>
+          <div class="impact">提示：一般无影响</div>
+          <div class="cols">
+            <div><h4>证据</h4><pre>/tmp/orbbeccap/rec_key.start_pending 存在</pre></div>
+            <div><h4>可能原因</h4><ul><li>未归纳</li></ul><h4>处理步骤</h4><ol><li>重启设备即可清除（/tmp 为内存盘）</li></ol></div>
+          </div>
+          
+        </section>
+
+<div class="foot">
+采集方式：SSH 只读命令（cat/ls/ps/df/grep/readlink），未按键、未建文件、未改配置。<br>
+“放音返回 0”只代表 MI_AO 调用成功，不代表喇叭真实出声；最终以现场人耳确认为准。<br>
+OrbbecCap 设备医生 · 本报告可直接转发给研发或售后。
+</div></div></body></html>
