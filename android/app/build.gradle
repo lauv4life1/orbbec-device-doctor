@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.orbbeccap.doctor'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.orbbeccap.doctor"
+        minSdk 29
+        targetSdk 34
+        versionCode 8
+        versionName "1.7"
+        ndk {
+            abiFilters "arm64-v8a", "x86_64"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources {
+            excludes += ["META-INF/*", "**/*.kotlin_module"]
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.13"
+        buildPython "C:/Users/丁/AppData/Local/Microsoft/WindowsApps/PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0/python.exe"
+        pip {
+            install "paramiko"
+            install "cryptography"
+            install "bcrypt"
+            install "pynacl"
+            install "pyyaml"
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.github.mwiede:jsch:0.2.20'
+}

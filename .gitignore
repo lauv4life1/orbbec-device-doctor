@@ -12,7 +12,20 @@ build/
 *.apk
 *.zip
 *.tar.gz
+*.bin
 runtime/
+
+# Android / Gradle
+.gradle/
+local.properties
+.idea/
+*.iml
+*.hprof
+app/build/
+captures/
+
+# 内置升级包：供应商 0.4.7 固件，不入公开仓库（见 android/README.md）
+android/app/src/main/assets/upgrade_pkg/
 
 # 导出报告（现场数据，不提交）
 报告/体检报告*.html

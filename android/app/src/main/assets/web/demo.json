@@ -1,0 +1,119 @@
+{
+  "host": "192.168.50.1",
+  "devdir": "/customer/orbbeccap",
+  "device": {
+    "serial": "AK72B6100Y3",
+    "label": "OC3010 头戴",
+    "role": "0",
+    "role_name": "头戴",
+    "version": "0.4.7",
+    "manifest": "0.4.7",
+    "uptime": "18342.7",
+    "load": "1.84 1.52 1.39",
+    "now": "2026-12-03 14:20:11",
+    "ip": "192.168.50.1",
+    "identity": "通过",
+    "id_name": "OC3010",
+    "id_uuid": "3f2a1b4c-1111-2222-3333-444455556666",
+    "id_serial": "AK72B6100Y3",
+    "cust_free_mb": 221,
+    "sd_mounted": false,
+    "capd": true,
+    "ampfix": true,
+    "mute": false,
+    "play_cmd": "",
+    "sound_count": 41,
+    "need_task": true,
+    "year": 2026,
+    "postdeploy": true,
+    "out_dir": "/mnt/sdcard/datacollect/videos",
+    "out_mount": "/mnt/sdcard",
+    "sync": "腕部未就绪",
+    "sync_peers": 2,
+    "sync_head": "pps_source_ready"
+  },
+  "findings": [
+    {
+      "id": "sync_blocked",
+      "cat": "同步",
+      "sev": "blocker",
+      "sev_label": "阻断",
+      "title": "腕部 PPS 时钟未就绪，录制被阻断",
+      "detail": "头戴自身 PPS 已锁定（pps_source_ready，误差 10345 ns），但左腕、右腕的 PPS 没有回到 ready。轨迹显示它们最近约 25 分钟一直停在 pairing（配对中），此前出现过 pps_discontinuity。按键时只会循环播放左右腕提示音，指示灯常亮，不会开始录像。",
+      "impact": "阻断：无法开始录制，指示灯常亮，按键只循环播放左右腕提示音",
+      "evidence": [
+        "[2026-12-03 09:35:23.824] WARN unified_main.cpp:690 recording start still blocked: left_wrist: PPS clock is not ready [code=sync]; right_wrist: PPS clock is not ready [code=sync]",
+        "头戴轨迹 c2c12a1c-…ndjson：pps_source_ready×1639；最新 reason=pps_source_ready，误差 10345 ns",
+        "左腕（192.168.50.10）最新状态：[2026-12-03 09:20:50.430] unified state: role=OWL ready=0 detail=PPS synchronization unavailable: pps_discontinuity",
+        "左腕轨迹：pairing×1648、pps_stale×4、pps_realtime_ready×4、pps_discontinuity×1；最新 reason=pairing ready=false",
+        "左腕最后一次就绪：2026-12-03 09:20:47.355，随后 09:20:50.430 pps_discontinuity"
+      ],
+      "causes": [
+        "腕部 0.4.7 同步状态机缺陷：开机校时（1970→2026 的 clock step）后 PPS 观测器报 pps_discontinuity，之后停在 pairing，未重新配对",
+        "腕部 PPS 硬件本身正常：/dev/pps0 按 1 Hz 中断，断链前曾短暂 ready（误差约 0.4–3.5 µs）",
+        "链路抖动（配对往返 t2−t1 约 16–228 ms、头戴负载偏高）会放大问题，但不是根因"
+      ],
+      "fixes": [
+        {"key": "sync_vendor_fix", "title": "提交 PPS 轨迹给供应商修复", "level": "manual", "desc": "打包腕部 clock/*.ndjson 与头戴 orbbeccap.log"},
+        {"key": "sync_rollback", "title": "腕部回滚 0.3.86（需供应商确认）", "level": "manual", "desc": "只回滚腕部，头戴保留 0.4.7 前先确认兼容"}
+      ],
+      "steps": [
+        "打包两台腕部 SD 卡 clock/*.ndjson 与头戴 /tmp/orbbeccap.log 提交供应商",
+        "请供应商提供修复版（优先）；或在供应商确认兼容后把腕部回滚到 0.3.86",
+        "现场试一次时：只重启腕部主程序，不重启整机——内核时钟已正确，不会再触发开机校时",
+        "若必须整机断电：头戴与腕部一起断 30 秒再上电，观察 2 分钟以上是否回到 ready"
+      ]
+    },
+    {
+      "id": "sd_absent",
+      "cat": "录制",
+      "sev": "blocker",
+      "sev_label": "阻断",
+      "title": "没有可用的 SD 卡（/mnt/sdcard 未挂载）",
+      "detail": "录制输出固定写到 /mnt/sdcard/datacollect/videos。没有挂载点时录制必然失败，这是最常见、最直接的原因。",
+      "impact": "阻断：无法录制",
+      "evidence": ["/dev/mmcblk* 无可用分区", "mount 输出：无 /mnt/sdcard", "mmc 设备：未枚举"],
+      "causes": ["卡没插到位", "卡槽/排线故障", "卡不是 exFAT 或已损坏", "卡被识别但没有自动挂载"],
+      "fixes": [],
+      "steps": [
+        "优先换一张已知正常的 exFAT 卡（建议 64G+ Class10）",
+        "有分区但未挂载：可点“挂载 SD 卡”；仍失败查 dmesg mmc 报错",
+        "完全没有 mmc 设备：查卡槽/排线，按硬件处理"
+      ]
+    },
+    {
+      "id": "playback_ok_silent",
+      "cat": "放音",
+      "sev": "info",
+      "sev_label": "提示",
+      "title": "软件放音已成功，若现场无声优先查硬件",
+      "detail": "日志显示 MI_AO 调用返回 0，代表音频已送进内核；这不等于喇叭真的发声。",
+      "impact": "提示：软件链路正常",
+      "evidence": ["最近放音：err_taskid.wav → 0"],
+      "causes": ["喇叭插头松/排线断", "功放供电异常", "喇叭损坏"],
+      "fixes": [],
+      "steps": ["检查喇叭连接器与排线", "与同型号好机交叉换喇叭/主板验证"]
+    },
+    {
+      "id": "rec_key_pending",
+      "cat": "录制",
+      "sev": "info",
+      "sev_label": "提示",
+      "title": "存在待处理的录制按键标记",
+      "detail": "rec_key.start_pending 表示有一次按键尚未被消费。可能是历史测试残留。",
+      "impact": "提示：一般无影响",
+      "evidence": ["/tmp/orbbeccap/rec_key.start_pending 存在"],
+      "causes": ["未归纳"],
+      "fixes": [],
+      "steps": ["重启设备即可清除（/tmp 为内存盘）"]
+    }
+  ],
+  "verdict": {
+    "sound": "最近一次放音调用成功（err_taskid.wav，返回 0）。软件放音链路正常；若现场仍无声，优先查喇叭/功放/排线硬件。",
+    "record": "未检测到 SD 卡（/mnt/sdcard 未挂载），录制必然不可用，这是直接原因。",
+    "sync": "腕部 PPS 未就绪，录制被阻断；头戴侧已锁定。"
+  },
+  "scores": { "放音": 98, "录制": 68, "同步": 70, "系统": 100, "存储": 100, "网络": 100 },
+  "overall": 85,
+  "generated": "2026-12-03 14:20:11"
+}

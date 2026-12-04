@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060a12">
+<title>OrbbecCap 设备医生 · 手机版</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3v3m0 12v3M3 12h3m12 0h3"/>
+        <circle cx="12" cy="12" r="5"/>
+        <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
+      </svg>
+    </span>
+    <div class="brand-txt">
+      <div class="brand-row">
+        <b>OrbbecCap 设备医生</b>
+        <span class="ver-pill">v1.7</span>
+      </div>
+      <small>只读诊断 · 同步定位 · 固件部署</small>
+    </div>
+  </div>
+  <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
+</header>
+
+<div class="tabbar-wrap">
+  <nav class="tabbar" role="tablist">
+    <button class="tabbtn active" data-tab="doctor" role="tab">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+      <span>设备体检</span>
+    </button>
+    <button class="tabbtn" data-tab="inv" role="tab">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <span>身份核验</span>
+    </button>
+    <button class="tabbtn" data-tab="upg" role="tab">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+      <span>升级设备</span>
+    </button>
+  </nav>
+</div>
+
+<main id="app">
+  <!-- 连接页 -->
+  <section id="connectScreen">
+    <div class="hero hero-banner">
+      <div class="eyebrow">FIELD DIAGNOSTICS · READ-ONLY</div>
+      <h1>手机连设备，三步做体检</h1>
+      <p>手机开热点让设备连入，或直接连设备 AP；自动采集放音、录制、PPS 时钟同步与存储状态。</p>
+    </div>
+
+    <div class="card card-main">
+      <div class="card-head">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h4"/></svg>
+          <span>连接设备</span>
+        </div>
+        <span class="tag-safe">只读采集</span>
+      </div>
+
+      <label class="field">
+        <span>设备 IP 地址</span>
+        <div class="input-wrap">
+          <input id="ipInput" class="mono" inputmode="decimal" autocomplete="off"
+                 placeholder="例如 192.168.50.1" value="192.168.50.1">
+        </div>
+      </label>
+
+      <div class="chips">
+        <button class="chip" data-ip="192.168.50.1"><i class="dot-c"></i>头戴 192.168.50.1</button>
+        <button class="chip" data-ip="192.168.60.1"><i class="dot-w"></i>腕表 192.168.60.1</button>
+      </div>
+
+      <label class="field">
+        <span>SSH 密码</span>
+        <div class="input-wrap has-eye">
+          <input id="pwInput" type="password" autocomplete="off" placeholder="默认 cyber2077">
+          <button type="button" class="eye-btn" data-eye="pwInput" aria-label="显示或隐藏密码">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </label>
+
+      <div class="btn-stack">
+        <button class="btn primary block" id="connectBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>连接并体检</span>
+        </button>
+        <button class="btn ghost block" id="scanBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3m9 6h-3"/></svg>
+          <span>自动发现同一网络里的设备</span>
+        </button>
+      </div>
+      <div id="scanResult" class="scanlist"></div>
+    </div>
+
+    <div class="card card-upg-entry">
+      <div class="upg-entry-head">
+        <div>
+          <div class="upg-kicker">固件部署 · 内置 0.4.7</div>
+          <h3>快速整机升级</h3>
+          <p>自动发现同网段设备并预检，弹窗二次确认后执行部署。</p>
+        </div>
+        <span class="upg-emblem" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+        </span>
+      </div>
+      <button class="btn danger block" id="homeUpgBtn">
+        <span>整机升级（内置 0.4.7）</span>
+      </button>
+    </div>
+
+    <div class="card">
+      <div class="rowhead">
+        <div class="card-title small">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/></svg>
+          <h3>给 iPhone 用（局域网共享）</h3>
+        </div>
+        <span class="status-pill" id="lanState">未开启</span>
+      </div>
+      <p class="muted desc">
+        开启后，iPhone 浏览器打开下方地址即可协同操作。需处于同一 Wi-Fi 或热点，用完可关闭。
+      </p>
+      <div id="lanInfo" class="lan-panel hidden">
+        <div class="lanrow">
+          <span>地址</span>
+          <code id="lanUrl">—</code>
+          <button type="button" class="mini-btn" id="lanCopyBtn">复制</button>
+        </div>
+        <div class="lanrow"><span>访问码</span><b class="pin-code" id="lanPin">—</b></div>
+      </div>
+      <button class="btn ghost block" id="lanBtn">开启局域网共享</button>
+    </div>
+
+    <div class="card hint">
+      <div class="card-title small" style="margin-bottom:10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>
+        <h3>两种联网方式</h3>
+      </div>
+      <div class="guide-grid">
+        <div class="guide-item">
+          <span class="guide-badge">方式 A</span>
+          <b>手机热点</b>
+          <p>手机开热点 → 设备 Wi-Fi 连入热点 → 点上方“自动发现”。</p>
+        </div>
+        <div class="guide-item">
+          <span class="guide-badge">方式 B</span>
+          <b>设备 AP 直连</b>
+          <p>手机连设备热点（密码 <code>cyber6688</code>）→ IP 填 <code>192.168.50.1</code>。</p>
+        </div>
+      </div>
+      <p class="muted footnote">体检与身份核验全程只读；修复和升级操作均需二次确认。</p>
+    </div>
+
+    <div class="recent hidden" id="recentWrap">
+      <div class="sec-title"><h2>最近连接</h2></div>
+      <div id="recentList"></div>
+    </div>
+  </section>
+
+  <!-- 身份核验页 -->
+  <section id="invScreen" class="hidden">
+    <div class="hero small">
+      <div class="eyebrow">IDENTITY AUDIT</div>
+      <h1>设备身份核验</h1>
+      <p>手机热点或设备 AP 连上后，批量读取编号、序列号、UUID 与固件版本，快速定位“验证异常”。</p>
+    </div>
+
+    <div class="card">
+      <label class="field">
+        <span>设备密码</span>
+        <div class="input-wrap has-eye">
+          <input id="invPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
+          <button type="button" class="eye-btn" data-eye="invPw" aria-label="显示或隐藏密码">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </label>
+      <button class="btn primary block" id="invScanBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        <span>扫描本网段设备</span>
+      </button>
+      <p class="muted desc" style="margin-bottom:0">
+        自动扫描手机当前所处网段（含热点），逐台只读核验身份信息，无需手填 IP。
+      </p>
+    </div>
+
+    <div class="card hint">
+      <div class="card-title small" style="margin-bottom:10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <h3>四维核验项（全部只读）</h3>
+      </div>
+      <div class="audit-grid">
+        <div><b>编号格式</b><span>校验 OC/CWL/CWR 前缀；标记 OC000 未配号。</span></div>
+        <div><b>序列号一致</b><span>比对 serial_id 与主板 serial_number。</span></div>
+        <div><b>UUID 合法性</b><span>检查 suit_id / device_id 是否全零或非法。</span></div>
+        <div><b>版本识别</b><span>头戴读 current/manifest，腕部读 VERSION/OTA。</span></div>
+      </div>
+    </div>
+
+    <div id="invSummaryWrap" class="hidden">
+      <div class="sec-title"><h2>核验结果</h2><span class="status-pill" id="invSummary"></span></div>
+      <div id="invList"></div>
+      <div id="invErrors" class="invErrors"></div>
+    </div>
+  </section>
+
+  <!-- 升级页 -->
+  <section id="upgScreen" class="hidden">
+    <div class="hero small">
+      <div class="eyebrow">FIRMWARE DEPLOYMENT</div>
+      <h1>整机升级</h1>
+      <p>已内置供应商部署包：自动发现并选中设备，点一次“一键升级”并在确认弹窗放行即可。</p>
+    </div>
+
+    <div class="card step-card">
+      <div class="rowhead">
+        <div class="step-title"><span class="step-num">01</span><h3>升级包</h3></div>
+        <span class="status-pill" id="upgPkgState">未加载</span>
+      </div>
+      <p class="muted desc" id="upgPkgHint">正在检查内置升级包…</p>
+      <div id="upgPkgInfo" class="lanrow kv-pill hidden"><span>包版本</span><b class="mono" id="upgPkgVer">—</b></div>
+      <div class="pkg-actions">
+        <button class="btn ghost block" id="upgPickBtn">更换外部升级包（zip）</button>
+        <button type="button" class="link-toggle hidden" id="upgManualToggle">使用指定路径的外部 zip ▾</button>
+      </div>
+      <div id="upgManual" class="hidden" style="margin-top:10px">
+        <label class="field">
+          <span>升级包路径</span>
+          <input id="upgZipPath" class="mono" autocomplete="off" placeholder="/sdcard/Download/OrbbecCap-Release-x.y.z.zip">
+        </label>
+        <button class="btn ghost block" id="upgLoadBtn">按路径加载</button>
+      </div>
+    </div>
+
+    <div class="card step-card">
+      <div class="rowhead">
+        <div class="step-title"><span class="step-num">02</span><h3>发现设备</h3></div>
+        <span class="status-pill" id="upgDevState">未发现</span>
+      </div>
+      <p class="muted desc">
+        自动扫描手机当前网段（含热点），点选要升级的设备后立即执行只读预检。
+      </p>
+      <button class="btn ghost block" id="upgScanBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3m9 6h-3"/></svg>
+        <span>自动发现同一网络里的设备</span>
+      </button>
+      <div id="upgFound" class="scanlist"></div>
+      <label class="field" style="margin-top:12px">
+        <span>设备密码</span>
+        <div class="input-wrap has-eye">
+          <input id="upgPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
+          <button type="button" class="eye-btn" data-eye="upgPw" aria-label="显示或隐藏密码">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </label>
+      <div id="upgDevInfo" class="hidden">
+        <div id="upgDevVersions"></div>
+        <button type="button" class="btn ghost block" id="upgRefreshVersions">刷新设备版本</button>
+      </div>
+    </div>
+
+    <div class="card step-card step-danger">
+      <div class="rowhead">
+        <div class="step-title"><span class="step-num danger">03</span><h3>一键升级</h3></div>
+        <span class="status-pill" id="upgRunState">待执行</span>
+      </div>
+      <ul class="preflight-list">
+        <li>先读取头戴、左腕和右腕版本，确认后开始升级</li>
+        <li>升级保留设备身份与校准；SD 卡需为 exFAT 且空间充足</li>
+        <li>升级和版本复核期间请保持连接与供电</li>
+      </ul>
+      <button class="btn danger block" id="upgStartBtn" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+        <span>一键升级</span>
+      </button>
+    </div>
+
+    <div class="card hidden" id="upgLogCard">
+      <div class="rowhead">
+        <div class="card-title small"><span>升级实时日志</span></div>
+        <span class="status-pill" id="upgPhase">—</span>
+      </div>
+      <pre class="upglog" id="upgLog"></pre>
+      <button type="button" class="btn ghost block hidden" id="upgLastResult">查看升级结果</button>
+    </div>
+  </section>
+
+  <!-- 结果页 -->
+  <section id="resultScreen" class="hidden">
+    <div class="card device">
+      <div class="devhead">
+        <div class="devhead-left">
+          <div class="devtitle-row">
+            <h2 id="devLabel">设备</h2>
+            <span class="badge" id="devIdentity">身份</span>
+          </div>
+          <p class="muted mono-sub" id="devMeta">—</p>
+        </div>
+        <button type="button" class="mini-btn" id="switchDevBtn">切换设备</button>
+      </div>
+      <div class="devgrid">
+        <div><span>序列号 SN</span><b class="mono" id="devSn">—</b></div>
+        <div><span>固件版本</span><b class="mono" id="devVer">—</b></div>
+        <div><span>设备角色</span><b id="devRole">—</b></div>
+        <div><span>连接 IP</span><b class="mono" id="devIp">—</b></div>
+      </div>
+    </div>
+
+    <div class="card scorecard">
+      <div class="score-top">
+        <div class="ringwrap">
+          <svg viewBox="0 0 120 120" class="ring">
+            <circle class="track" cx="60" cy="60" r="54"></circle>
+            <circle id="ringArc" class="arc" cx="60" cy="60" r="54"></circle>
+          </svg>
+          <div class="scoretxt"><b id="scoreVal">--</b><small>健康分</small></div>
+        </div>
+        <div class="score-meta">
+          <div class="score-grade" id="scoreGrade">等待评估</div>
+          <div class="sumline" id="sumLine">—</div>
+        </div>
+      </div>
+      <div class="bars" id="bars"></div>
+    </div>
+
+    <div class="verdicts">
+      <div class="vcard sound">
+        <div class="vhead">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <b>放音结论</b>
+        </div>
+        <p id="vSound">—</p>
+      </div>
+      <div class="vcard record">
+        <div class="vhead">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>
+          <b>录制结论</b>
+        </div>
+        <p id="vRecord">—</p>
+      </div>
+      <div class="vcard sync">
+        <div class="vhead">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <b>同步结论（PPS）</b>
+        </div>
+        <p id="vSync">—</p>
+      </div>
+    </div>
+
+    <div class="card upgquick">
+      <div class="rowhead">
+        <div class="card-title small">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+          <h3>整机升级</h3>
+        </div>
+        <span class="status-pill warn" id="upgQuickPkg">内置 0.4.7</span>
+      </div>
+      <p class="muted desc" id="upgQuickHint">
+        内置供应商 0.4.7 部署包。点按钮自动检查当前设备，弹窗确认后开始，约 5–15 分钟，设备自动重启。
+      </p>
+      <button class="btn danger block" id="upgQuickBtn">一键升级到 0.4.7</button>
+    </div>
+
+    <div class="sec-title"><h2>问题清单</h2><span class="status-pill" id="findCount"></span></div>
+    <div id="findings"></div>
+
+    <div class="sec-title"><h2>设备遥测数据</h2></div>
+    <div class="card kv" id="devData"></div>
+  </section>
+</main>
+
+<!-- 底部操作条 -->
+<footer class="actionbar hidden" id="actionBar">
+  <button class="btn primary" id="repairBtn">一键修复</button>
+  <button class="btn ghost" id="reportBtn">导出报告</button>
+  <button class="btn ghost" id="recheckBtn">重新体检</button>
+</footer>
+
+<footer class="actionbar hidden" id="invBar">
+  <button class="btn primary" id="invReportBtn">导出核验报告</button>
+  <button class="btn ghost" id="invAgainBtn">再查一次</button>
+</footer>
+
+<!-- 进度浮层 -->
+<div class="progress hidden" id="progress">
+  <div class="pcard">
+    <div class="pspin"></div>
+    <div class="ptext">
+      <b id="pTitle">正在连接…</b>
+      <div class="plog" id="pLog"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 修复弹层 -->
+<div class="sheetwrap hidden" id="repairSheet">
+  <div class="sheet">
+    <div class="sheetbar"><h2>一键修复</h2><button class="close" data-close="repairSheet">✕</button></div>
+    <div class="sheetbody">
+      <p class="muted">只勾选确认要执行的动作。默认只开安全项；重启/清日志默认关闭。</p>
+      <div id="fixList"></div>
+      <div id="extraList"></div>
+      <label class="confirmline">
+        <input type="checkbox" id="repConfirm">
+        <span>我已确认设备处于可维修状态，并允许写入上述改动</span>
+      </label>
+    </div>
+    <div class="sheetfoot">
+      <button class="btn ghost" data-close="repairSheet">取消</button>
+      <button class="btn danger" id="repairExec" disabled>执行修复</button>
+    </div>
+  </div>
+</div>
+
+<!-- 修复结果弹层 -->
+<div class="sheetwrap hidden" id="repairResult">
+  <div class="sheet">
+    <div class="sheetbar"><h2>修复结果</h2><button class="close" data-close="repairResult">✕</button></div>
+    <div class="sheetbody" id="repairResultBody"></div>
+    <div class="sheetfoot single"><button class="btn primary" data-close="repairResult">知道了</button></div>
+  </div>
+</div>
+
+<!-- 升级确认弹层 -->
+<div class="sheetwrap hidden" id="upgConfirmSheet">
+  <div class="sheet">
+    <div class="sheetbar"><h2>确认升级</h2><button class="close" data-close="upgConfirmSheet">✕</button></div>
+    <div class="sheetbody" id="upgConfirmBody"></div>
+    <div class="sheetfoot">
+      <button class="btn ghost" data-close="upgConfirmSheet">取消</button>
+      <button class="btn danger" id="upgConfirmGo">确认升级</button>
+    </div>
+  </div>
+</div>
+
+<!-- 升级结果弹层 -->
+<div class="sheetwrap hidden" id="upgResult">
+  <div class="sheet">
+    <div class="sheetbar"><h2 id="upgResultTitle">升级结果</h2><button class="close" data-close="upgResult">✕</button></div>
+    <div class="sheetbody" id="upgResultBody"></div>
+    <div class="sheetfoot"><button class="btn ghost" id="upgResultRefresh">复核结果</button><button class="btn primary" data-close="upgResult">知道了</button></div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
