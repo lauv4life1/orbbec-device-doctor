@@ -18,6 +18,11 @@ state=settled
 for flag in /customer/orbbeccap/ota/commit.pending /tmp/orbbeccap-run/ota_active.json /tmp/orbbeccap/ota_active.json /customer/orbbeccap/.ssh-install-transaction; do
     if [ -e "$flag" ] || [ -L "$flag" ]; then state=pending; break; fi
 done
+receipt=/customer/orbbeccap/state/ssh-boot-verification.json
+if [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+   grep -Eq '"state"[[:space:]]*:[[:space:]]*"awaiting_reboot"' "$receipt" 2>/dev/null; then
+    state=pending
+fi
 echo "$state"
 echo @@END"""
 

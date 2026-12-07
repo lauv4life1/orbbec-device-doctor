@@ -32,14 +32,15 @@ android/
 
 ## ⚠️ 内置升级包不在本仓库
 
-`app/src/main/assets/upgrade_pkg/`（约 14 MB）属于供应商 0.4.7 固件发布包，含 `orbbeccap-0.4.7-armhf.tar.gz.bin`、`hand_bigin2.img`、设备脚本与 `ssh-release.pub` 证书，**不入公开仓库**，已在 `.gitignore` 中忽略。
+`app/src/main/assets/upgrade_pkg/`（当前约 11 MB，版本 **0.4.19**）属于供应商固件发布包，含 `orbbeccap-0.4.19-armhf.tar.gz.bin`、`hand_bigin2.img`、设备脚本与 `ssh-release.pub` 证书，**不入公开仓库**，已在 `.gitignore` 中忽略。
 
-要从零编译，需先把供应商 0.4.7 包解出的内容放回该路径，至少包含：
+要从零编译，需先把供应商 0.4.19 包解出的内容放回该路径，至少包含：
 
 ```
 app/src/main/assets/upgrade_pkg/
-├── Releases/orbbeccap-0.4.7-armhf.tar.gz.bin
+├── Releases/orbbeccap-0.4.19-armhf.tar.gz.bin
 ├── Releases/hand_bigin2.img
+├── Releases/RELEASE_NOTES_0.4.19.md
 ├── scripts/host/deploy_launcher.py
 └── scripts/config/ssh-release.pub
 ```
@@ -61,6 +62,16 @@ gradle --no-daemon assembleRelease
 产物：`app/build/outputs/apk/release/app-release.apk`（约 53 MB）。
 
 本机原始构建环境：Gradle 在 `C:/tmp/apkbuild/gradle-8.7`，SDK 在 `C:/tmp/apkbuild/sdk`。换机需重搭，见仓库 `docs/版本盘点_20261204.md` §3。
+
+## 另一条构建路径：`tools/build_apk.py`（0.4.19 就是这样出的）
+
+不重编 Gradle，直接拿一个已签名 APK 当底座，替换 `assets/upgrade_pkg/` 与 Python / web 资源，再用原签名重签 —— 好处是**保住应用签名可覆盖安装**，代价是 versionCode/versionName 不变（0.4.19 包的 manifest 仍是 code 8 / v1.7）。
+
+```bash
+python tools/build_apk.py <原APK> <输出APK> [--polished]
+```
+
+`--polished` 时使用当前 `app/src/main/` 下的 python 与 web 资源（即本仓库源码），否则只换固件、沿用原 APK 内的应用代码。
 
 ## 与其它形态的关系
 

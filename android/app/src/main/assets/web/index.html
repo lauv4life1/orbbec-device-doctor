@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#060a12">
+<meta name="theme-color" content="#0b141a">
 <title>OrbbecCap 设备医生 · 手机版</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -18,11 +18,8 @@
       </svg>
     </span>
     <div class="brand-txt">
-      <div class="brand-row">
-        <b>OrbbecCap 设备医生</b>
-        <span class="ver-pill">v1.7</span>
-      </div>
-      <small>只读诊断 · 同步定位 · 固件部署</small>
+      <b>设备医生</b>
+      <small>OrbbecCap</small>
     </div>
   </div>
   <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
@@ -48,10 +45,9 @@
 <main id="app">
   <!-- 连接页 -->
   <section id="connectScreen">
-    <div class="hero hero-banner">
-      <div class="eyebrow">FIELD DIAGNOSTICS · READ-ONLY</div>
-      <h1>手机连设备，三步做体检</h1>
-      <p>手机开热点让设备连入，或直接连设备 AP；自动采集放音、录制、PPS 时钟同步与存储状态。</p>
+    <div class="hero panel-hero">
+      <h1>设备体检</h1>
+      <p>连接设备，检查音频、录制、同步与存储。</p>
     </div>
 
     <div class="card card-main">
@@ -102,16 +98,15 @@
     <div class="card card-upg-entry">
       <div class="upg-entry-head">
         <div>
-          <div class="upg-kicker">固件部署 · 内置 0.4.7</div>
-          <h3>快速整机升级</h3>
-          <p>自动发现同网段设备并预检，弹窗二次确认后执行部署。</p>
+          <h3>固件升级</h3>
+          <p id="homeFirmware">内置 OrbbecCap</p>
         </div>
         <span class="upg-emblem" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
         </span>
       </div>
-      <button class="btn danger block" id="homeUpgBtn">
-        <span>整机升级（内置 0.4.7）</span>
+      <button class="btn ghost block" id="homeUpgBtn">
+        <span>打开升级</span>
       </button>
     </div>
 
@@ -212,84 +207,69 @@
 
   <!-- 升级页 -->
   <section id="upgScreen" class="hidden">
-    <div class="hero small">
-      <div class="eyebrow">FIRMWARE DEPLOYMENT</div>
-      <h1>整机升级</h1>
-      <p>已内置供应商部署包：自动发现并选中设备，点一次“一键升级”并在确认弹窗放行即可。</p>
+    <div class="hero panel-hero firmware-hero">
+      <div>
+        <h1>固件升级</h1>
+        <p id="upgPkgHint">正在读取可用固件…</p>
+      </div>
+      <span class="firmware-version mono" id="upgPkgVer" hidden></span>
     </div>
 
-    <div class="card step-card">
+    <div class="card upgrade-progress hidden" id="upgLogCard">
       <div class="rowhead">
-        <div class="step-title"><span class="step-num">01</span><h3>升级包</h3></div>
-        <span class="status-pill" id="upgPkgState">未加载</span>
+        <h2 id="upgRunState" aria-live="polite">升级进度</h2>
+        <span class="progress-indicator" aria-hidden="true"></span>
       </div>
-      <p class="muted desc" id="upgPkgHint">正在检查内置升级包…</p>
-      <div id="upgPkgInfo" class="lanrow kv-pill hidden"><span>包版本</span><b class="mono" id="upgPkgVer">—</b></div>
-      <div class="pkg-actions">
-        <button class="btn ghost block" id="upgPickBtn">更换外部升级包（zip）</button>
-        <button type="button" class="link-toggle hidden" id="upgManualToggle">使用指定路径的外部 zip ▾</button>
+      <p class="muted" id="upgPhase" aria-live="polite"></p>
+      <button type="button" class="btn ghost block hidden" id="upgLastResult">查看结果</button>
+      <details class="disclosure"><summary>部署日志</summary><pre class="upglog" id="upgLog"></pre></details>
+    </div>
+
+    <div class="card upgrade-target">
+      <div class="rowhead">
+        <h2>升级目标</h2>
+        <span class="status-pill" id="upgDevState" aria-live="polite">待检查</span>
       </div>
-      <div id="upgManual" class="hidden" style="margin-top:10px">
+      <form id="upgTargetForm">
         <label class="field">
-          <span>升级包路径</span>
-          <input id="upgZipPath" class="mono" autocomplete="off" placeholder="/sdcard/Download/OrbbecCap-Release-x.y.z.zip">
+          <span>设备 IP 地址</span>
+          <input id="upgIp" class="mono" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.50.1">
         </label>
-        <button class="btn ghost block" id="upgLoadBtn">按路径加载</button>
-      </div>
-    </div>
-
-    <div class="card step-card">
-      <div class="rowhead">
-        <div class="step-title"><span class="step-num">02</span><h3>发现设备</h3></div>
-        <span class="status-pill" id="upgDevState">未发现</span>
-      </div>
-      <p class="muted desc">
-        自动扫描手机当前网段（含热点），点选要升级的设备后立即执行只读预检。
-      </p>
-      <button class="btn ghost block" id="upgScanBtn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3m9 6h-3"/></svg>
-        <span>自动发现同一网络里的设备</span>
-      </button>
-      <div id="upgFound" class="scanlist"></div>
-      <label class="field" style="margin-top:12px">
-        <span>设备密码</span>
-        <div class="input-wrap has-eye">
-          <input id="upgPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
-          <button type="button" class="eye-btn" data-eye="upgPw" aria-label="显示或隐藏密码">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
+        <div class="target-options">
+          <button type="button" class="chip" data-upg-preset="192.168.50.1">头戴</button>
+          <button type="button" class="chip" data-upg-preset="192.168.60.1">腕部</button>
+          <button type="button" class="chip scan-option" id="upgScanBtn"><span>搜索设备</span></button>
         </div>
-      </label>
-      <div id="upgDevInfo" class="hidden">
-        <div id="upgDevVersions"></div>
-        <button type="button" class="btn ghost block" id="upgRefreshVersions">刷新设备版本</button>
-      </div>
+        <div id="upgFound" class="scanlist"></div>
+        <details class="disclosure" id="upgCredentials">
+          <summary>设备密码</summary>
+          <label class="field">
+            <span>SSH 密码</span>
+            <div class="input-wrap has-eye">
+              <input id="upgPw" type="password" autocomplete="off" placeholder="留空使用默认密码">
+              <button type="button" class="eye-btn" data-eye="upgPw" aria-label="显示或隐藏密码">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </label>
+        </details>
+        <button class="btn primary block" id="upgStartBtn" type="submit"><span>检查并确认</span></button>
+      </form>
+      <div id="upgDevVersions" class="hidden"></div>
     </div>
 
-    <div class="card step-card step-danger">
-      <div class="rowhead">
-        <div class="step-title"><span class="step-num danger">03</span><h3>一键升级</h3></div>
-        <span class="status-pill" id="upgRunState">待执行</span>
+    <details class="card package-options" id="upgPackageOptions">
+      <summary>更换升级包</summary>
+      <button type="button" class="btn ghost block" id="upgPickBtn">选择 ZIP</button>
+      <button type="button" class="btn ghost block hidden" id="upgUseBundled">切回内置升级包</button>
+      <div id="upgManual" class="hidden">
+        <label class="field">
+          <span>ZIP 文件路径</span>
+          <input id="upgZipPath" class="mono" autocomplete="off" placeholder="输入 ZIP 的完整路径">
+        </label>
+        <button type="button" class="btn ghost block" id="upgLoadBtn">加载 ZIP</button>
       </div>
-      <ul class="preflight-list">
-        <li>先读取头戴、左腕和右腕版本，确认后开始升级</li>
-        <li>升级保留设备身份与校准；SD 卡需为 exFAT 且空间充足</li>
-        <li>升级和版本复核期间请保持连接与供电</li>
-      </ul>
-      <button class="btn danger block" id="upgStartBtn" disabled>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
-        <span>一键升级</span>
-      </button>
-    </div>
-
-    <div class="card hidden" id="upgLogCard">
-      <div class="rowhead">
-        <div class="card-title small"><span>升级实时日志</span></div>
-        <span class="status-pill" id="upgPhase">—</span>
-      </div>
-      <pre class="upglog" id="upgLog"></pre>
-      <button type="button" class="btn ghost block hidden" id="upgLastResult">查看升级结果</button>
-    </div>
+    </details>
   </section>
 
   <!-- 结果页 -->
@@ -360,12 +340,9 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
           <h3>整机升级</h3>
         </div>
-        <span class="status-pill warn" id="upgQuickPkg">内置 0.4.7</span>
+        <span class="status-pill" id="upgQuickPkg" hidden></span>
       </div>
-      <p class="muted desc" id="upgQuickHint">
-        内置供应商 0.4.7 部署包。点按钮自动检查当前设备，弹窗确认后开始，约 5–15 分钟，设备自动重启。
-      </p>
-      <button class="btn danger block" id="upgQuickBtn">一键升级到 0.4.7</button>
+      <button class="btn ghost block" id="upgQuickBtn">检查当前设备</button>
     </div>
 
     <div class="sec-title"><h2>问题清单</h2><span class="status-pill" id="findCount"></span></div>
@@ -429,19 +406,19 @@
 </div>
 
 <!-- 升级确认弹层 -->
-<div class="sheetwrap hidden" id="upgConfirmSheet">
+<div class="sheetwrap hidden" id="upgConfirmSheet" role="dialog" aria-modal="true" aria-labelledby="upgConfirmTitle">
   <div class="sheet">
-    <div class="sheetbar"><h2>确认升级</h2><button class="close" data-close="upgConfirmSheet">✕</button></div>
+    <div class="sheetbar"><h2 id="upgConfirmTitle">确认升级</h2><button class="close" data-close="upgConfirmSheet" aria-label="关闭">✕</button></div>
     <div class="sheetbody" id="upgConfirmBody"></div>
     <div class="sheetfoot">
       <button class="btn ghost" data-close="upgConfirmSheet">取消</button>
-      <button class="btn danger" id="upgConfirmGo">确认升级</button>
+      <button class="btn danger" id="upgConfirmGo">开始升级</button>
     </div>
   </div>
 </div>
 
 <!-- 升级结果弹层 -->
-<div class="sheetwrap hidden" id="upgResult">
+<div class="sheetwrap hidden" id="upgResult" role="dialog" aria-modal="true" aria-labelledby="upgResultTitle">
   <div class="sheet">
     <div class="sheetbar"><h2 id="upgResultTitle">升级结果</h2><button class="close" data-close="upgResult">✕</button></div>
     <div class="sheetbody" id="upgResultBody"></div>

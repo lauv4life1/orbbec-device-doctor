@@ -21,7 +21,7 @@
   const DEFAULTS = ["mute_off", "play_cmd_reset", "sd_mount"];
   const EXTRAS = ["restart_capd", "time_sync", "clean_logs", "reboot"];
   const S = { diag: null, pw: "", busy: false, tab: "doctor", inv: null, invPw: "", demo: false, lan: null,
-              upg: { pkg: null, dev: null, running: false, bundled: null } };
+              upg: { pkg: null, running: false, scanning: false, bundled: null } };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const esc = (v) => String(v == null ? "" : v)
@@ -55,9 +55,9 @@
     el.querySelector("span").textContent = text;
   }
 
-  function setBusy(on, title) {
+  function setBusy(on, title, overlay = true) {
     S.busy = on;
-    $("#progress").classList.toggle("hidden", !on);
+    $("#progress").classList.toggle("hidden", !on || !overlay);
     if (title) $("#pTitle").textContent = title;
     if (!on) $("#pLog").textContent = "";
     $("#connectBtn").disabled = on;
@@ -66,11 +66,7 @@
     $("#repairBtn").disabled = on;
     $("#reportBtn").disabled = on;
     $("#invScanBtn").disabled = on;
-    $("#upgPickBtn").disabled = on;
-    $("#upgScanBtn").disabled = on;
-    $("#upgLoadBtn").disabled = on;
-    if (on) $("#upgStartBtn").disabled = true;
-    else if (typeof upgSync === "function") upgSync();
+    upgSync();
   }
 
   function showLog(lines) {
@@ -300,7 +296,7 @@
     const j = await pollJob();
     if (j) {
       toast("体检完成");
-      if (!S.upg.dev && !$("#upgPw").value) $("#upgPw").value = S.pw || "";
+      if (!$("#upgPw").value) $("#upgPw").value = S.pw || "";
     }
   }
 
@@ -397,51 +393,49 @@
 
   function upgSync() {
     const u = S.upg;
-    const ready = !!(u.pkg && !u.running && !S.busy);
-    $("#upgStartBtn").disabled = !ready;
-    $("#upgRefreshVersions").disabled = !u.dev || u.running || S.busy;
-    $("#upgPickBtn").disabled = u.running;
-    $("#upgScanBtn").disabled = u.running || S.busy;
-    $("#upgLoadBtn").disabled = u.running;
-    const startLbl = $("#upgStartBtn").querySelector("span") || $("#upgStartBtn");
-    startLbl.textContent = u.running ? "升级进行中…" : "一键升级";
-    const qb = $("#upgQuickBtn");
-    if (qb) {
-      qb.disabled = u.running;
-      qb.textContent = u.running ? "升级进行中…" :
-        ("一键升级" + (u.pkg && u.pkg.version ? `到 ${u.pkg.version}` : ""));
+    const busy = u.running || S.busy;
+    for (const id of ["upgStartBtn", "upgScanBtn", "upgQuickBtn"]) {
+      $("#" + id).disabled = busy || u.scanning;
     }
+    for (const id of ["upgPickBtn", "upgLoadBtn", "upgUseBundled", "upgIp", "upgPw"]) {
+      $("#" + id).disabled = busy;
+    }
+    $("#upgStartBtn span").textContent = u.running ? "升级进行中…" : "检查并确认";
   }
 
   function upgRenderPkg(pkg) {
     S.upg.pkg = pkg || null;
-    const bundled = !!(pkg && pkg.source === "bundled");
-    const ps = $("#upgPkgState");
-    ps.textContent = pkg ? (bundled ? "内置已就绪" : "已加载") : "未加载";
-    ps.className = "status-pill" + (pkg ? " ok" : "");
-    $("#upgPkgInfo").classList.toggle("hidden", !pkg);
-    if (pkg) {
-      $("#upgPkgVer").textContent =
-        `${bundled ? "内置 " : ""}v${pkg.version} · ${(pkg.bytes / 1048576).toFixed(1)} MB`;
-      $("#upgPkgHint").textContent = bundled
-        ? `已内置供应商 ${pkg.version} 部署包，签名校验通过。连上设备点下方“一键升级”即可。`
-        : `已加载外部升级包 v${pkg.version}（部署必需部分），签名校验通过。`;
-    }
+    upgRenderFirmware();
     upgSync();
+  }
+
+  function upgRenderFirmware() {
+    const { pkg, bundled } = S.upg;
+    const version = pkg?.version || bundled?.version;
+    const external = pkg?.source === "zip";
+    $("#upgPkgVer").hidden = !version;
+    $("#upgPkgVer").textContent = version ? `v${version}` : "";
+    $("#upgPkgHint").textContent = version
+      ? `${external ? "外部升级包" : "内置 OrbbecCap"}${pkg ? " · 签名已校验" : ""}`
+      : bundled ? "请选择供应商 ZIP" : "正在读取可用固件…";
+    $("#homeFirmware").textContent = bundled?.version ? `内置 OrbbecCap ${bundled.version}` : "为头戴和腕部更新固件";
+    $("#upgQuickPkg").hidden = !version;
+    $("#upgQuickPkg").textContent = version ? `v${version}` : "";
+    $("#upgUseBundled").classList.toggle("hidden", !(external && bundled?.available));
   }
 
   function upgVersions(devices, warning = "", target = "") {
     if (!devices || !devices.length) return "";
     const roles = { head: "头戴", left: "左腕", right: "右腕", unknown: "所选设备" };
     const statuses = { missing: "未发现", unreachable: "暂未连接", unknown: "未读到版本" };
-    const outcomes = { verified: "安装已核验", version_updated: "版本已更新",
-      old_version: "当前版本与升级包不同", pending: "本次安装待复核", not_done: "本次安装未确认完成" };
+    const outcomes = { verified: "安装已核验", version_updated: "已读到新版本",
+      old_version: "仍为原版本或其他版本", pending: "待复核" };
     const rows = devices.map((dev) => {
       const version = dev.version ? `v${dev.version}` : statuses[dev.status] || "未读到版本";
       const mismatch = !dev.upgrade_status && target && dev.version && dev.version !== target ? " · 与包版本不同" : "";
       const identity = [dev.host, dev.serial && `SN ${dev.serial}`].filter(Boolean).join(" · ");
       const outcome = outcomes[dev.upgrade_status];
-      return `<div class="version-row"><div><strong>${esc(roles[dev.role] || roles.unknown)}</strong>${
+      return `<div class="version-row" data-result="${esc(dev.upgrade_status || "")}"><div><strong>${esc(roles[dev.role] || roles.unknown)}</strong>${
         identity ? `<small>${esc(identity)}</small>` : ""}${
         outcome ? `<small>${esc(outcome)}</small>` : ""}</div><b class="mono">${esc(version + mismatch)}</b></div>`;
     });
@@ -449,21 +443,17 @@
       warning ? `<p class="muted version-note">${esc(warning)}</p>` : ""}`;
   }
 
-  function upgRenderDev(dev) {
-    S.upg.dev = dev || null;
+  function upgRenderDevices(devices, warning = "", state = "待检查") {
     const ds = $("#upgDevState");
-    ds.textContent = dev ? "已选择" : "未发现";
-    ds.className = "status-pill" + (dev ? " ok" : "");
-    $("#upgDevInfo").classList.toggle("hidden", !dev);
-    if (dev) {
-      $("#upgDevVersions").innerHTML = upgVersions(dev.devices, dev.version_warning);
-    }
-    upgSync();
+    ds.textContent = state;
+    ds.className = "status-pill" + (state === "已核对" ? " ok" : "");
+    $("#upgDevVersions").classList.toggle("hidden", !devices?.length);
+    $("#upgDevVersions").innerHTML = upgVersions(devices, warning);
   }
 
   async function upgPrepare(path) {
     if (!path) { toast("没有拿到文件路径"); return; }
-    if (S.upg.running) return;
+    if (S.upg.running || S.busy) return;
     setBusy(true, "正在解析升级包…");
     let r;
     try { r = await post("/api/upgrade/prepare", { path }); }
@@ -471,80 +461,53 @@
     setBusy(false);
     if (r.error) { toast(r.error); return; }
     upgRenderPkg(r.pkg);
+    $("#upgPackageOptions").open = false;
     toast(`升级包已加载：v${r.pkg.version}`);
   }
 
-  async function upgEnsureBundled() {
-    if (S.upg.running || S.busy || S.upg.pkg) return;
-    if (!S.upg.bundled) {
-      try { S.upg.bundled = await get("/api/upgrade/bundled"); }
-      catch (_) { S.upg.bundled = { available: false }; }
+  async function upgEnsureBundled(force = false) {
+    if (S.upg.pkg && !force) return true;
+    if (S.upg.running || S.busy) return false;
+    if (S.upg.bundled?.available === false) {
+      $("#upgPackageOptions").open = true;
+      toast("请选择供应商 ZIP");
+      return false;
     }
-    if (!(S.upg.bundled && S.upg.bundled.available)) return;
-    if (S.upg.running || S.busy) return;
-    setBusy(true, "正在加载内置升级包…");
-    $("#upgPkgState").textContent = "加载中…";
+    setBusy(true, "正在校验内置升级包…");
     let r;
     try { r = await post("/api/upgrade/prepare_bundled", {}); }
     catch (_) { r = { error: "后台不可用" }; }
     setBusy(false);
-    if (r.error) { $("#upgPkgState").textContent = "未加载"; toast(r.error); return; }
+    if (r.error) { toast(r.error); return false; }
     upgRenderPkg(r.pkg);
+    return true;
   }
 
   function upgEnter() {
+    if (!$("#upgIp").value && S.diag?.host) $("#upgIp").value = S.diag.host;
     if (!$("#upgPw").value) $("#upgPw").value = S.pw || S.invPw || "";
-    if (!S.upg.pkg) upgEnsureBundled();
-    if (!S.upg.dev && !S.upg.scanned) upgScan();
+    upgSync();
   }
 
-  async function upgQuickStart() {
+  function upgQuickStart() {
     if (S.upg.running || S.busy) return;
-    const connected = (S.diag && S.diag.host) || "";
-    S.upg.scanned = true;
+    const connected = S.diag?.host;
     setTab("upg");
-    for (let i = 0; i < 40 && !S.upg.pkg; i++) await sleep(250);
-    if (!S.upg.pkg) { toast("升级包未就绪，请检查内置包"); return; }
-    if (connected) {
-      const r = await upgSelect(connected);
-      if (r && !r.error) upgShowConfirm(r);
-    } else {
-      toast("正在自动发现同一网络里的设备…");
-      upgScan();
-    }
+    if (connected) upgOneClick(connected);
   }
 
   async function upgLoadBundledInfo() {
     try { S.upg.bundled = await get("/api/upgrade/bundled"); }
-    catch (_) { S.upg.bundled = { available: false }; }
-    const b = S.upg.bundled || {};
-    const hasPicker = !!(window.AndroidDoctor && window.AndroidDoctor.pickZip);
-    if (b.available) {
-      $("#upgPickBtn").classList.remove("primary");
-      $("#upgPickBtn").classList.add("ghost");
-      $("#upgPickBtn").textContent = "更换外部升级包（zip）";
-      $("#upgPkgHint").textContent =
-        `已内置供应商 ${b.version} 部署包，连上设备点下方“一键升级”即可。需要换版本时再选 zip。`;
-      $("#upgQuickPkg").textContent = `内置 ${b.version}`;
-      $("#upgQuickHint").textContent =
-        `内置供应商 ${b.version} 部署包。点按钮自动检查当前设备，弹窗确认后开始，约 5–15 分钟，设备自动重启。`;
-      $("#upgQuickBtn").textContent = `一键升级到 ${b.version}`;
-      if (!hasPicker && $("#upgManualToggle")) {
-        $("#upgManual").classList.add("hidden");
-        $("#upgManualToggle").classList.remove("hidden");
-      }
-    } else {
-      $("#upgPkgHint").textContent = "请选择供应商升级包（zip），只解压部署必需部分（约 15MB）。";
-      if (!hasPicker) $("#upgManual").classList.remove("hidden");
-    }
+    catch (_) { return; }
+    upgRenderFirmware();
   }
 
   async function upgScan() {
-    if (S.upg.running || S.busy) return;
+    if (S.upg.running || S.busy || S.upg.scanning) return;
     const btn = $("#upgScanBtn");
     const lbl = btn.querySelector("span") || btn;
-    S.upg.scanned = true;
-    btn.disabled = true;
+    S.upg.scanning = true;
+    upgSync();
     const old = lbl.textContent;
     lbl.textContent = "正在扫描同一网络…";
     $("#upgFound").innerHTML = "";
@@ -567,58 +530,42 @@
     } catch (_) {
       toast("扫描失败");
     } finally {
-      btn.disabled = false;
+      S.upg.scanning = false;
+      upgSync();
       lbl.textContent = old;
     }
   }
 
-  async function upgSelect(ip, keepSelection = false, serial = "") {
-    if (S.upg.running || S.busy) return;
-    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) { toast("请先发现并选择设备"); return; }
-    document.querySelectorAll("#upgFound [data-upgip]").forEach((b) => {
-      b.classList.toggle("sel", b.dataset.upgip === ip);
-    });
-    if (!keepSelection) upgRenderDev(null);
-    setBusy(true, "正在读取头戴及腕部版本…");
-    $("#upgDevState").textContent = "检查中…";
+  async function upgOneClick(ip = $("#upgIp").value.trim()) {
+    if (S.upg.running || S.busy || S.upg.scanning) return;
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) || ip.split(".").some((part) => Number(part) > 255)) {
+      toast("请输入设备 IP，或先搜索设备");
+      $("#upgIp").focus();
+      return;
+    }
+    $("#upgIp").value = ip;
+    if (!await upgEnsureBundled() || S.busy || S.upg.running) return;
+    const pkg = S.upg.pkg;
+    const password = $("#upgPw").value || undefined;
+    upgRenderDevices(null, "", "正在检查");
+    setBusy(true, "正在核对设备和固件版本…");
     let r;
     try {
-      r = await post("/api/upgrade/precheck", { ip, serial, password: $("#upgPw").value || undefined });
+      r = await post("/api/upgrade/precheck", { ip, password });
     } catch (_) {
-      setBusy(false);
-      $("#upgDevState").textContent = "读取失败";
-      toast("后台不可用");
-      return;
+      r = { error: "后台不可用" };
     }
     setBusy(false);
     if (r.error) {
-      $("#upgDevState").textContent = "读取失败";
+      upgRenderDevices(null, "", "读取失败");
       toast(r.error);
       return;
     }
-    upgRenderDev(r);
-    toast(`已选 ${ip}：SN ${r.serial || "未知"}，当前 ${r.version || "未知"}`);
-    return r;
+    upgRenderDevices(r.devices, r.version_warning, "已核对");
+    upgShowConfirm(r, pkg, password);
   }
 
-  async function upgOneClick() {
-    if (S.upg.running || S.busy) return;
-    if (!S.upg.pkg) {
-      await upgEnsureBundled();
-      if (!S.upg.pkg) { toast("升级包未就绪，请先选择升级包"); return; }
-    }
-    const ip = (S.upg.dev && S.upg.dev.host) || "";
-    if (!ip) {
-      toast("请先点“自动发现同一网络里的设备”，选中要升级的设备");
-      upgScan();
-      return;
-    }
-    const dev = await upgSelect(ip, true);
-    if (dev) upgShowConfirm(dev);
-  }
-
-  function upgShowConfirm(dev) {
-    const pkg = S.upg.pkg || {};
+  function upgShowConfirm(dev, pkg, password) {
     const sameVer = (dev.devices || []).some((item) => item.version && item.version === pkg.version);
     const rows = [
       ["设备", `${dev.host}${dev.serial ? `（SN ${dev.serial}）` : ""}`],
@@ -628,49 +575,54 @@
       rows.map(([k, v]) => `<div class="lanrow"><span>${esc(k)}</span><b class="mono">${esc(v)}</b></div>`).join("") +
       upgVersions(dev.devices, dev.version_warning) +
       (sameVer ? `<div class="same-ver-note">已有设备运行 v${esc(pkg.version)}，继续会覆盖重装同版本。</div>` : "") +
-      `<p class="muted version-note">${pkg.source === "bundled" ? "连接的腕部先升级，头戴随后升级。" : ""}升级期间请保持 App、网络及电源连接。</p>`;
+      `<p class="muted version-note">${pkg.source === "bundled" ? "连接的腕部先升级，头戴随后升级。" : ""}升级和复核期间请保持供电，手机留在设备网络。需要重启时，设备会暂时离线。</p>`;
+    $("#upgConfirmGo").onclick = () => {
+      $("#upgConfirmSheet").classList.add("hidden");
+      upgStart(dev, pkg, password);
+    };
     $("#upgConfirmSheet").classList.remove("hidden");
   }
 
-  async function upgStart() {
-    if (S.upg.running || !S.upg.pkg || !S.upg.dev) return;
-    const { host: ip, serial, devices = [] } = S.upg.dev;
+  async function upgStart(dev, pkg, password) {
+    if (S.upg.running || S.busy) return;
+    const { host: ip, serial, devices = [] } = dev;
     const wrists = devices.filter((row) => (row.role === "left" || row.role === "right") &&
       row.serial && row.status !== "unreachable").map((row) => row.serial);
-    const pw = $("#upgPw").value || undefined;
     S.upg.running = true;
     upgSync();
     $("#upgRunState").textContent = "升级中";
     $("#upgLogCard").classList.remove("hidden");
+    $("#upgLogCard").dataset.state = "running";
     $("#upgLastResult").classList.add("hidden");
     $("#upgLog").textContent = "";
     $("#upgPhase").textContent = "启动中…";
+    window.scrollTo({ top: 0, behavior: "smooth" });
     if (window.AndroidDoctor && AndroidDoctor.keepAwake) AndroidDoctor.keepAwake(true);
-    setBusy(true, "正在升级设备…");
+    setBusy(true, undefined, false);
     let r;
-    try { r = await post("/api/upgrade/start", { ip, serial, wrists, password: pw, confirm: true }); }
+    try { r = await post("/api/upgrade/start", { ip, serial, wrists, password, package_sha256: pkg.sha256, confirm: true }); }
     catch (_) { r = { error: "后台不可用" }; }
     if (r.error) {
       S.upg.running = false;
       setBusy(false);
       $("#upgPhase").textContent = "未开始";
-      $("#upgRunState").textContent = "待执行";
+      $("#upgLogCard").dataset.state = "error";
+      $("#upgRunState").textContent = "升级未开始";
       if (window.AndroidDoctor && AndroidDoctor.keepAwake) AndroidDoctor.keepAwake(false);
       toast(r.error);
       return;
     }
-    await upgPoll(true);
+    await upgPoll(true, password);
   }
 
-  async function upgPoll(fromStart) {
+  async function upgPoll(fromStart, password) {
     while (S.upg.running) {
       await sleep(1500);
       let st;
       try { st = await get("/api/upgrade/state"); } catch (_) { continue; }
-      $("#upgPhase").textContent = st.phase || (st.state === "running" ? "处理中…" : "—");
       if (st.state === "running") {
-        $("#pTitle").textContent = "正在升级设备… " + (st.phase || "");
-        showLog(st.log || []);
+        const phase = st.phase || "处理中…";
+        if ($("#upgPhase").textContent !== phase) $("#upgPhase").textContent = phase;
         $("#upgLog").textContent = (st.log || []).slice(-80).join("\n");
         $("#upgLog").scrollTop = $("#upgLog").scrollHeight;
         continue;
@@ -678,8 +630,8 @@
       S.upg.running = false;
       if (window.AndroidDoctor && AndroidDoctor.keepAwake) AndroidDoctor.keepAwake(false);
       setBusy(false);
-      upgRenderOutcome(st);
-      if (fromStart || st.result) upgShowResult(st);
+      upgRenderOutcome(st, password);
+      if ((fromStart || st.result) && S.tab === "upg") upgShowResult(st, password);
       return;
     }
   }
@@ -687,20 +639,26 @@
   function upgOutcomeTitle(st) {
     if (st.state === "done") return st.result?.outcome === "updated" ? "版本已更新" : "升级完成";
     if (st.state === "partial") return "部分设备已更新";
-    if (st.state === "unconfirmed") return "升级结果待复核";
-    return "升级失败";
+    if (st.state === "unconfirmed") return "结果待复核";
+    return st.result?.readback ? "升级未完成" : "升级未开始";
   }
 
-  function upgRenderOutcome(st) {
+  function upgRenderOutcome(st, password) {
     $("#upgLogCard").classList.remove("hidden");
+    $("#upgLogCard").dataset.state = st.state;
     $("#upgLog").textContent = (st.log || []).slice(-80).join("\n");
-    $("#upgPhase").textContent = st.phase || upgOutcomeTitle(st);
+    const result = st.result || {};
+    $("#upgPhase").textContent = st.state === "unconfirmed" ? "设备上线后可复核本次结果。" :
+      result.version ? `目标版本 v${result.version}` : "";
     $("#upgRunState").textContent = upgOutcomeTitle(st);
     $("#upgLastResult").classList.toggle("hidden", !st.result);
-    $("#upgLastResult").onclick = () => upgShowResult(st);
+    $("#upgLastResult").onclick = () => upgShowResult(st, password);
+    if (result.readback && $("#upgIp").value === st.host) {
+      upgRenderDevices(result.devices, result.version_warning, "升级后复核");
+    }
   }
 
-  function upgShowResult(st) {
+  function upgShowResult(st, password) {
     const ver = (st.result && st.result.version) || (st.pkg && st.pkg.version) || "—";
     $("#upgResultTitle").textContent = upgOutcomeTitle(st);
     const rows = [
@@ -713,30 +671,28 @@
     if (result.readback) {
       html += '<h3 class="version-heading">升级后实测版本</h3>' +
         upgVersions(result.devices, result.version_warning, ver);
-      const primary = (result.devices || [])[0];
-      if (primary && (!S.upg.dev || S.upg.dev.host === st.host)) {
-        upgRenderDev({ ...primary, devices: result.devices, version_warning: result.version_warning });
-      }
     }
     const error = result.engine_error || st.error;
-    if (error || st.state !== "done") {
-      let hint = "查看各设备的实测版本。设备重新上线后，可复核本次升级结果。";
+    if (error || st.state !== "done" || result.outcome === "updated") {
+      let hint = st.result?.readback ? "请查看各设备的实测版本。" : "确认设备可连接后，再次检查。";
       if (/recording or installing|device busy|installer busy/i.test(error)) {
         hint = "有设备仍在录制或处理升级。结束录制或等当前任务完成，再刷新版本。";
       } else if (/engineering deployment unavailable/i.test(error)) {
         hint = "设备的安装服务暂不可用。请确认报错设备在线并已完成启动，刷新版本后再检查日志。";
       }
       if (result.outcome === "updated") {
-        hint = "已确认目标设备装上了目标版本。部署引擎仍报告异常，详情可展开查看。";
+        hint = error ? "已核对目标版本。部署引擎报告的异常可在下方展开查看。" : "已读取到目标设备的新版本。";
       } else if (st.state === "unconfirmed") {
-        hint = "暂时无法确认本次安装。设备重新上线后，点「复核结果」继续检查。";
+        hint = "本次安装仍待确认。设备重新上线后，点「复核结果」读取版本。";
       }
       html += `<p class="version-note">${esc(hint)}</p>`;
       if (error) html += `<details><summary>部署引擎详情</summary><p class="muted">${esc(error)}</p></details>`;
     }
     $("#upgResultBody").innerHTML = html;
     const btn = $("#upgResultRefresh");
-    btn.classList.toggle("hidden", !result.readback);
+    const recheck = !!result.readback && st.state !== "done";
+    btn.classList.toggle("hidden", !recheck);
+    btn.parentElement.classList.toggle("single", !recheck);
     btn.disabled = false;
     btn.onclick = async () => {
       if (S.upg.running || S.busy) return;
@@ -744,14 +700,14 @@
       btn.textContent = "复核中…";
       try {
         const checked = await post("/api/upgrade/recheck", {
-          started: st.started, password: $("#upgPw").value || undefined,
+          started: st.started, password: $("#upgPw").value || password,
         });
         if (checked.error && !checked.result) {
           toast(checked.error);
           return;
         }
-        upgRenderOutcome(checked);
-        if (!$("#upgResult").classList.contains("hidden")) upgShowResult(checked);
+        upgRenderOutcome(checked, password);
+        if (!$("#upgResult").classList.contains("hidden")) upgShowResult(checked, password);
       } catch (_) {
         toast("暂时无法复核，请稍后再试");
       } finally {
@@ -771,16 +727,15 @@
       upgSync();
       $("#upgRunState").textContent = "升级中";
       $("#upgLogCard").classList.remove("hidden");
+      $("#upgLogCard").dataset.state = "running";
+      $("#upgPhase").textContent = st.phase || "正在恢复进度…";
+      if (!$("#upgIp").value && st.host) $("#upgIp").value = st.host;
       if (window.AndroidDoctor && AndroidDoctor.keepAwake) AndroidDoctor.keepAwake(true);
-      setBusy(true, "正在升级设备…");
+      setBusy(true, undefined, false);
       upgPoll(false);
     } else if (st.result) {
+      if (!$("#upgIp").value && st.host) $("#upgIp").value = st.host;
       upgRenderOutcome(st);
-      const result = st.result || {};
-      const primary = (result.devices || [])[0];
-      if (primary && !S.upg.dev) {
-        upgRenderDev({ ...primary, devices: result.devices, version_warning: result.version_warning });
-      }
     }
   }
 
@@ -808,6 +763,7 @@
     S.tab = tab;
     document.querySelectorAll(".tabbtn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tab);
+      b.setAttribute("aria-selected", b.dataset.tab === tab ? "true" : "false");
     });
     const inv = tab === "inv";
     const upg = tab === "upg";
@@ -993,36 +949,32 @@
   $("#invScanBtn").addEventListener("click", doInv);
   $("#upgPickBtn").addEventListener("click", () => {
     if (window.AndroidDoctor && AndroidDoctor.pickZip) AndroidDoctor.pickZip();
-    else { $("#upgManual").classList.remove("hidden"); $("#upgZipPath").focus(); }
   });
   $("#upgLoadBtn").addEventListener("click", () => upgPrepare(($("#upgZipPath").value || "").trim()));
-  $("#upgScanBtn").addEventListener("click", upgScan);
-  $("#upgRefreshVersions").addEventListener("click", () => {
-    if (S.upg.dev) upgSelect(S.upg.dev.host, true, S.upg.dev.serial);
+  $("#upgUseBundled").addEventListener("click", async () => {
+    if (await upgEnsureBundled(true)) $("#upgPackageOptions").open = false;
   });
+  $("#upgScanBtn").addEventListener("click", upgScan);
   $("#upgFound").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-upgip]");
-    if (b) upgSelect(b.dataset.upgip);
+    if (b) upgOneClick(b.dataset.upgip);
   });
-  $("#upgStartBtn").addEventListener("click", upgOneClick);
+  $("#upgTargetForm").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    upgOneClick();
+  });
+  $("#upgIp").addEventListener("input", () => upgRenderDevices(null));
+  document.querySelectorAll("[data-upg-preset]").forEach((b) => b.addEventListener("click", () => {
+    if (S.busy || S.upg.running) return;
+    $("#upgIp").value = b.dataset.upgPreset;
+    upgRenderDevices(null);
+  }));
   $("#upgQuickBtn").addEventListener("click", upgQuickStart);
   $("#homeUpgBtn").addEventListener("click", upgQuickStart);
-  $("#upgConfirmGo").addEventListener("click", () => {
-    $("#upgConfirmSheet").classList.add("hidden");
-    upgStart();
-  });
   window.onDoctorZip = (path) => upgPrepare(path);
   if (!(window.AndroidDoctor && window.AndroidDoctor.pickZip)) {
     $("#upgPickBtn").classList.add("hidden");
-    if ($("#upgManualToggle")) $("#upgManualToggle").classList.remove("hidden");
-  }
-  if ($("#upgManualToggle")) {
-    $("#upgManualToggle").addEventListener("click", () => {
-      const box = $("#upgManual");
-      const open = box.classList.toggle("hidden");
-      $("#upgManualToggle").textContent = open ? "使用指定路径的外部 zip ▾" : "收起外部 zip 路径 ▴";
-      if (!open) $("#upgZipPath").focus();
-    });
+    $("#upgManual").classList.remove("hidden");
   }
   if ($("#lanCopyBtn")) {
     $("#lanCopyBtn").addEventListener("click", async () => {

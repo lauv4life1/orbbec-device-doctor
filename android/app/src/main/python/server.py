@@ -759,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
                     if JOB["state"] == "running":
                         return self._json({"error": "已有体检、核验或修复任务在运行，请稍等"}, 409)
                     info = upgrade_engine.start(body.get("ip") or "", body.get("password") or DEFAULT_PASSWORD,
-                                                body.get("serial") or "", body.get("wrists"))
+                                                body.get("serial") or "", body.get("wrists"), body.get("package_sha256"))
             except Exception as exc:
                 return self._json({"error": friendly_error(exc)}, 400)
             return self._json(info)

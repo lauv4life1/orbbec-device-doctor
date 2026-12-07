@@ -344,7 +344,7 @@ def _readback_once(host, password, before):
 
 
 def _upgrade_result(check, devices, warning):
-    """Keep observed firmware, validated install receipts and postchecks distinct."""
+    """Classify each original device using its active version and install receipt."""
     before = {_device_key(row): row for row in check["before"] if row["serial"]}
     target = check["version"]
     error = check["engine_error"]
@@ -356,24 +356,21 @@ def _upgrade_result(check, devices, warning):
         prior = before.get(key)
         if prior is not None:
             installed = key in check["verified"]
-            started = key in check["applied"]
             settled = row.get("update_state") == "settled"
             observed = row.get("active_version")
-            if observed and observed != target:
-                status = "old_version" if settled else "pending"
+            previous = prior.get("active_version") or prior.get("version")
+            if row.get("update_state") == "pending":
+                status = "pending"
+            elif settled and observed and observed != target:
+                status = "old_version"
             elif installed:
                 status = "verified"
-            elif row.get("update_state") == "pending":
-                status = "pending"
-            elif (settled and observed == target and prior["version"] and prior["version"] != target
-                  and (started or check["source"] != "bundled")):
+            elif settled and observed == target and previous and previous != target:
                 status = "version_updated"
-            elif error and (started or check["source"] != "bundled"):
-                status = "pending"
-            elif error:
-                status = "not_done"
-            else:
+            elif settled and observed == target and not error:
                 status = "verified"
+            else:
+                status = "pending"
             row["upgrade_status"] = status
             statuses[key] = status
         rows.append(row)
@@ -382,13 +379,13 @@ def _upgrade_result(check, devices, warning):
     confirmed = sum(item in ("verified", "version_updated") for item in outcomes)
     if outcomes and confirmed == len(outcomes):
         state = "done"
-        outcome = "updated" if error else "complete"
+        outcome = "updated" if error or "version_updated" in outcomes else "complete"
     elif confirmed:
         state = outcome = "partial"
     elif "pending" in outcomes:
         state = outcome = "unconfirmed"
     else:
-        state = outcome = "error" if error or outcomes else "done"
+        state = outcome = "error" if outcomes else "unconfirmed"
     return state, {"ok": state == "done", "outcome": outcome, "host": check["host"],
                    "version": target, "devices": rows, "version_warning": warning,
                    "engine_error": error, "readback": True}
@@ -396,28 +393,24 @@ def _upgrade_result(check, devices, warning):
 
 def _readback(password, check):
     before = check["before"]
-    devices = [dict(row, version="", active_version="", update_state="", status="unreachable")
-               if row["serial"] else row for row in before]
-    warning = "暂时无法重新连接原设备，请恢复热点连接后复核。"
-    delays = (0, 4, 8, 16) if not check["engine_error"] or check["applied"] or check["source"] != "bundled" else (0,)
-    for delay in delays:
+    unreachable = [dict(row, version="", active_version="", update_state="", status="unreachable")
+                   if row["serial"] else row for row in before]
+    for delay in (0, 4, 8, 16):
         if delay:
             time.sleep(delay)
         try:
             devices, warning = _readback_once(check["host"], password, before)
         except Exception:
-            continue
-        target = check["version"]
-        observed = {_device_key(row) for row in devices if row.get("active_version") == target
-                    and row.get("update_state") == "settled"}
-        expected = {_device_key(row) for row in before if row["serial"]}
-        if expected <= observed:
-            break
+            devices = unreachable
+            warning = "暂时无法重新连接原设备，请恢复网络后复核。"
+        state, result = _upgrade_result(check, devices, warning)
+        if state == "done":
+            return state, result
     return _upgrade_result(check, devices, warning)
 
 
 def _publish_result(state, result):
-    phases = {"done": "完成", "partial": "部分设备已更新", "unconfirmed": "待复核", "error": "失败"}
+    phases = {"done": "完成", "partial": "部分设备已更新", "unconfirmed": "待复核", "error": "升级未完成"}
     UP.update({"state": state, "phase": phases[state], "error": result["engine_error"], "result": result})
 
 
@@ -456,7 +449,7 @@ class _Pipe(io.TextIOBase):
     def __init__(self):
         self.buf = ""
         self.failure = ""
-        self.installation_events = {}
+        self.verified = set()
 
     def writable(self):
         return True
@@ -487,9 +480,10 @@ class _Pipe(io.TextIOBase):
             if not isinstance(rec, dict):
                 return
             kind = rec.get("kind")
-            if kind in ("apply_started", "install_verified"):
-                self.installation_events.setdefault(kind, set()).add(
+            if kind == "install_verified":
+                self.verified.add(
                     (str(rec.get("role")), str(rec.get("serial")), str(rec.get("version"))))
+            if kind in ("apply_started", "install_verified"):
                 return
             msg = str(rec.get("message") or "")
             seconds = int(rec.get("elapsed_seconds") or 0)
@@ -504,7 +498,7 @@ class _Pipe(io.TextIOBase):
 
 
 @_serialized_package_change
-def start(host, password, expected_serial="", expected_wrists=None):
+def start(host, password, expected_serial="", expected_wrists=None, package_sha256=None):
     host = _host_ip(host)
     if expected_wrists is not None and (not isinstance(expected_wrists, list) or len(expected_wrists) > 12
             or any(not isinstance(sn, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", sn) for sn in expected_wrists)):
@@ -515,6 +509,8 @@ def start(host, password, expected_serial="", expected_wrists=None):
         pkg = UP.get("pkg")
         if not pkg:
             raise RuntimeError("请先选择并加载升级包")
+        if package_sha256 is not None and package_sha256 != pkg["sha256"]:
+            raise RuntimeError("升级包已变化，请重新检查并确认")
         UP.update({"state": "running", "phase": "核验目标及当前版本", "log": [], "error": "",
                    "result": None, "verification": None, "started": time.time(), "ended": 0.0, "host": host,
                    "serial": "", "cur_version": ""})
@@ -577,12 +573,9 @@ def _run(host, password, pkg, expected_serial, expected_wrists):
     version = pkg.get("version")
     check = None
     if attempted:
-        def targets(event):
-            return {(ROLES[role], sn) for role, sn, ver in pipe.installation_events.get(event, ())
-                    if role in ROLES and ver == version}
-
-        check = {"host": host, "version": version, "before": before, "source": pkg.get("source"),
-                 "engine_error": error, "applied": targets("apply_started"), "verified": targets("install_verified")}
+        verified = {(ROLES[role], sn) for role, sn, ver in pipe.verified if role in ROLES and ver == version}
+        check = {"host": host, "version": version, "before": before,
+                 "engine_error": error, "verified": verified}
         with LOCK:
             UP["phase"] = "重新连接设备，复核安装结果"
         _log("正在重新连接头戴和腕部，复核安装结果")
