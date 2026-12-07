@@ -11,15 +11,16 @@
 - **同步（PPS）诊断**：读头戴 `clock/*.ndjson` 轨迹，经头戴 SSH 跳板只读读取左右腕状态，判定「腕部未就绪 / 头戴未锁定」
 - **身份核验**：扫本网段逐台读编号/序列号/UUID/版本，标记 `OC000`、全零 UUID、身份文件缺失
 - **一键修复**：解除静音、恢复内置播放、挂载 SD、重启 ego_capd、停 observiced、ntp 校时、清 7 天前日志、重启设备（写操作全部二次确认）
-- **一键升级**：内置厂商固件包（当前 **0.4.19**，早期版为 0.4.7），自动发现同网段设备 → 预检 → 二次确认 → 部署，全过程日志可查；断线后按序列号重连核对实际版本，区分「版本已更新 / 结果待复核」
+- **一键升级**：内置两套厂商固件——双目 **0.4.19**、六目 **cyber-cap 2.6.99**（含 `hand_yolo_640x416.rknn` 手势模型）。自动发现同网段设备 → 预检 → 二次确认 → 部署，全过程日志可查；断线后按序列号重连核对实际版本，区分「版本已更新 / 结果待复核」；升级前对固件与模型做 SHA-256 全量核验
+- **本地选包**：可直接从手机里选 zip / pkg 升级，不必先传到设备
 - **报告导出**：`体检报告.html` + `诊断.json` + `raw/`，可直接发研发 / 售后
 - **自动发现**：先试热点网关（192.168.50.1 / 192.168.60.1），再扫本机网段 22 端口（仅 TCP 探测）
 
 ## 目录结构
 
 ```
-├── android/                  ★ 主交付：Android APK 工程（v1.7）
-│   ├── app/src/main/python/  doctor_core.py / server.py / upgrade.py / javassh.py
+├── android/                  ★ 主交付：Android APK 工程（2.0）
+│   ├── app/src/main/python/  doctor_core.py / server.py / upgrade.py / device_versions.py / ssh_common.py / javassh.py
 │   ├── app/src/main/java/    MainActivity / SshBridge / AssetExport / NetInfo / AppPaths
 │   └── app/src/main/assets/web/  前端页面
 ├── 源码/                     桌面 Tkinter 版（v1.0，仅历史留存，无升级功能）
@@ -35,8 +36,10 @@
 
 | 版本 | 形式 | 说明 | 源码 |
 | --- | --- | --- | --- |
-| 0.4.19 | APK (code 8, 显示 v1.7) | 最新：内置固件 0.4.7→**0.4.19**，深色+薄荷绿 UI，升级结果自动重连核对 | ✅ `android/` + `tools/build_apk.py` |
-| v1.7 | APK (code 8) | 内置固件 0.4.7：同步诊断 + 自动发现升级 + 结果恢复 | ✅ `android/`（已被 0.4.19 覆盖） |
+| **2.0** | APK (code 10, 106 MB) | 最新：六目固件 **2.6.99** + YOLO 手势模型下发、SHA-256 核验、手机本地选包、App 更名 CyberOrigin | ✅ `android/`（提交 `fcfc0a1`） |
+| 1.8 | APK (code 9) | 修正版本号显示（0.4.19 的包曾停留在 1.7），Gradle 全量重编 | ✅ `android/` |
+| 0.4.19 | APK (code 8, 显示 v1.7) | 内置固件 0.4.7→**0.4.19**，深色+薄荷绿 UI，升级结果自动重连核对 | ✅ `android/` + `tools/build_apk.py` |
+| v1.7 | APK (code 8) | 内置固件 0.4.7：同步诊断 + 自动发现升级 + 结果恢复 | ✅ `android/`（已被覆盖） |
 | v1.6 | APK (code 7) | 升级流程与版本目录完善 | — |
 | v1.5 | APK (code 6) | 升级页改自动发现、首页一键升级入口 | — |
 | v1.4 | APK (code 5) | 结果页升级卡片、重开恢复上次结果 | — |

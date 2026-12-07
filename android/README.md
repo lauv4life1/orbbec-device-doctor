@@ -1,6 +1,6 @@
-# Android 主交付工程（v1.7）
+# Android 主交付工程（2.0）
 
-包名 `com.orbbeccap.doctor`，`versionCode 8 / versionName 1.7`，minSdk 29 / targetSdk 34。
+包名 `com.orbbeccap.doctor`，`versionCode 10 / versionName 2.0`，minSdk 29 / targetSdk 34。
 
 技术栈：Android WebView + Chaquopy(Python 3.13) + 本地 HTTP 服务(127.0.0.1:8765) + JSch(SSH)。
 
@@ -14,38 +14,43 @@ android/
     └── src/main/
         ├── AndroidManifest.xml
         ├── java/com/orbbeccap/doctor/
-        │   ├── MainActivity.java       WebView + Bridge + 启动本地服务
+        │   ├── MainActivity.java       WebView + Bridge + 启动本地服务 + 本地选包
         │   ├── SshBridge.java          JSch 通道（exec，返回 base64）
-        │   ├── AssetExport.java        内置升级包释放
+        │   ├── AssetExport.java        多套内置升级包释放（upgrade_pkg / upgrade_pkg_six / yolo_pkg）
         │   ├── NetInfo.java            网段信息（扫描用）
         │   └── AppPaths.java           路径常量
         ├── python/
         │   ├── server.py               HTTP 路由：connect/scan/state/report/inventory/upgrade
         │   ├── doctor_core.py          采集(collect) / 诊断(diagnose) / 修复(RepairEngine) / 报告(render_html)
-        │   ├── upgrade.py              预检 / 准备内置包 / 执行部署 / 状态机
-        │   ├── device_versions.py      设备版本目录
+        │   ├── upgrade.py              预检 / 准备内置包 / 执行部署 / 状态机（双目 + 六目 + YOLO）
+        │   ├── device_versions.py      设备版本目录（target_kind = bino / six）
+        │   ├── ssh_common.py           公共 Paramiko SSH/SFTP + SHA-256 工具
         │   ├── javassh.py              Python 侧的 JSch 桥
         │   └── android_entry.py        启动入口，覆写 server.connect_device
-        ├── assets/web/                 前端页面（index.html / app.js / app.css / demo*.json）
+        ├── assets/web/                 前端页面（index.html / app.js / app.css / demo*.json / cyberorigin-logo.jpg）
         └── res/drawable/ic_launcher.xml
 ```
 
 ## ⚠️ 内置升级包不在本仓库
 
-`app/src/main/assets/upgrade_pkg/`（当前约 11 MB，版本 **0.4.19**）属于供应商固件发布包，含 `orbbeccap-0.4.19-armhf.tar.gz.bin`、`hand_bigin2.img`、设备脚本与 `ssh-release.pub` 证书，**不入公开仓库**，已在 `.gitignore` 中忽略。
+三份二进制资源是供应商发布物，**不入公开仓库**（`.gitignore` 已忽略），只保留版本号与说明文件便于溯源：
 
-要从零编译，需先把供应商 0.4.19 包解出的内容放回该路径，至少包含：
+| 路径 | 内容 | 大小 | 保留的元数据 |
+| --- | --- | --- | --- |
+| `assets/upgrade_pkg/` | 双目固件 **0.4.19**（`orbbeccap-0.4.19-armhf.tar.gz.bin`、`hand_bigin2.img`、设备脚本、`ssh-release.pub`） | ~11 MB | — |
+| `assets/upgrade_pkg_six/` | 六目固件 **2.6.99**（`cyber-cap-2.6.99-aarch64.tar.gz.bin`） | 36.7 MB | `VERSION` / `RELEASE_NOTES_2.6.99.md` |
+| `assets/yolo_pkg/` | YOLO 手势模型 `hand_yolo_640x416.rknn`（yolo11n） | 13 MB | `VERSION` / `hand-model.sha256` |
+
+要从零编译，需把这三份放回对应路径。校验值：
 
 ```
-app/src/main/assets/upgrade_pkg/
-├── Releases/orbbeccap-0.4.19-armhf.tar.gz.bin
-├── Releases/hand_bigin2.img
-├── Releases/RELEASE_NOTES_0.4.19.md
-├── scripts/host/deploy_launcher.py
-└── scripts/config/ssh-release.pub
+4dbbd4655708dd18423e339be1bb35a0d6a671901535fbed85910c0cdd45bb94  cyber-cap-2.6.99-aarch64.tar.gz
+e8ea39d4bbdd151cd5139650ef97763ecebc438cb455db56590dcf7b34f7cfd2  hand_yolo_640x416.rknn
 ```
 
-`upgrade.py` 在 `prepare_bundled` 时会做必需文件校验，缺文件会直接报错。
+`upgrade.py` 在 `prepare_bundled` 时会做必需文件校验与 SHA-256 核对，缺文件或值不符会直接报错。
+
+`assets/upgrade/` 是 App 运行期导出到 `getFilesDir()/upgrade/` 的镜像（按 hash 前缀命名），不是源码，已在 `.gitignore` 中忽略。
 
 ## 构建
 
@@ -59,9 +64,15 @@ export GRADLE_USER_HOME=<gradle-home>
 gradle --no-daemon assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`（约 53 MB）。
+产物：`app/build/outputs/apk/release/app-release.apk`（2.0 约 106 MB）。
+
+`abiFilters` 目前是 `arm64-v8a + x86_64`。x86_64 只用于模拟器，现场设备跑 arm64 —— **只保留 arm64 可把包压到约 56 MB**。
+
+`noCompress "bin","rknn"`：固件与模型不压缩，设备端可直接按原始字节读取，别去掉。
 
 本机原始构建环境：Gradle 在 `C:/tmp/apkbuild/gradle-8.7`，SDK 在 `C:/tmp/apkbuild/sdk`。换机需重搭，见仓库 `docs/版本盘点_20261204.md` §3。
+
+> 本机若遇到 Chaquopy 的 `installReleasePythonRequirements` 失败，通常是 pip 清理旧 `dist-info` 被系统安全钩子拦下（不是网络问题）。前提依赖已装齐，可加 `-x installReleasePythonRequirements` 跳过。
 
 ## 另一条构建路径：`tools/build_apk.py`（0.4.19 就是这样出的）
 
@@ -77,7 +88,7 @@ python tools/build_apk.py <原APK> <输出APK> [--polished]
 
 | 形态 | 目录 | 状态 |
 | --- | --- | --- |
-| Android APK | `android/`（本目录） | **主交付**，v1.7 |
+| Android APK | `android/`（本目录） | **主交付**，2.0 |
 | 桌面 Tkinter 版 | `源码/` | 停在 v1.0，无升级功能，仅历史留存 |
 | 局域网 Web 版 | `手机版/设备医生-手机版/` | 与 APK 同源 `doctor_core.py`，可独立跑 |
 | 早期只读单文件版 | `旧版-只读体检/` | 仅体检，无修复 |
