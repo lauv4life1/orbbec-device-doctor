@@ -6,9 +6,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 
-/** 把 APK 内置的供应商升级包复制到应用私有目录，供升级引擎直接使用。 */
+/** 把 APK 内置的双目 / 六目 / YOLO 升级资源复制到应用私有目录，供升级引擎直接使用。 */
 public final class AssetExport {
     private static final String ASSET = "upgrade_pkg";
+    private static final String REVISION = "4";
     private static Context sCtx;
 
     private AssetExport() {}
@@ -18,8 +19,12 @@ public final class AssetExport {
     }
 
     public static String bundledVersion() {
-        if (sCtx == null) return "";
-        try (InputStream in = sCtx.getAssets().open(ASSET + "/VERSION")) {
+        return bundledVersionFor(ASSET);
+    }
+
+    public static String bundledVersionFor(String assetDir) {
+        if (sCtx == null || assetDir == null || assetDir.trim().isEmpty()) return "";
+        try (InputStream in = sCtx.getAssets().open(assetDir.trim() + "/VERSION")) {
             byte[] buf = new byte[64];
             int n = in.read(buf);
             if (n <= 0) return "";
@@ -30,23 +35,29 @@ public final class AssetExport {
     }
 
     public static synchronized String exportBundled() {
-        if (sCtx == null) return "";
-        String ver = bundledVersion();
+        return exportBundledFor(ASSET, "bundled");
+    }
+
+    public static synchronized String exportBundledFor(String assetDir, String prefix) {
+        if (sCtx == null || assetDir == null || assetDir.trim().isEmpty()) return "";
+        String cleanAsset = assetDir.trim();
+        String cleanPrefix = (prefix == null || prefix.trim().isEmpty()) ? "bundled" : prefix.trim();
+        String ver = bundledVersionFor(cleanAsset);
         if (ver.isEmpty()) return "";
         File upgradeDir = new File(sCtx.getFilesDir(), "upgrade");
-        String revision = "3"; // Bump when the bundled deployment scripts change.
-        File dest = new File(upgradeDir, "bundled-" + ver + "-r" + revision);
+        File dest = new File(upgradeDir, cleanPrefix + "-" + ver + "-r" + REVISION);
         File marker = new File(dest, ".ready");
         if (marker.isFile()) return dest.getAbsolutePath();
         try {
             File[] old = upgradeDir.listFiles();
             if (old != null) {
+                String match = cleanPrefix + "-";
                 for (File f : old) {
-                    if (f.getName().startsWith("bundled-") && !f.equals(dest)) deleteRec(f);
+                    if (f.getName().startsWith(match) && !f.equals(dest)) deleteRec(f);
                 }
             }
             deleteRec(dest);
-            copyRec(ASSET, dest);
+            copyRec(cleanAsset, dest);
             try (FileOutputStream out = new FileOutputStream(marker)) {
                 out.write(ver.getBytes("UTF-8"));
             }

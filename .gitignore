@@ -24,8 +24,16 @@ local.properties
 app/build/
 captures/
 
-# 内置升级包：供应商 0.4.7 固件，不入公开仓库（见 android/README.md）
+# 内置升级包：供应商固件与模型，不入公开仓库（见 android/README.md）
+# 二进制被上面的 *.bin / *.tar.gz 规则覆盖，VERSION 与说明文件保留
 android/app/src/main/assets/upgrade_pkg/
+android/app/src/main/assets/upgrade_pkg_six/*
+!android/app/src/main/assets/upgrade_pkg_six/VERSION
+!android/app/src/main/assets/upgrade_pkg_six/RELEASE_NOTES_*.md
+android/app/src/main/assets/yolo_pkg/*.rknn
+
+# App 运行时导出的包目录（getFilesDir/upgrade 的镜像，不是源码）
+android/app/src/main/assets/upgrade/
 
 # 导出报告（现场数据，不提交）
 报告/体检报告*.html

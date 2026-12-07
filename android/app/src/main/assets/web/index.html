@@ -3,23 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b141a">
-<title>OrbbecCap 设备医生 · 手机版</title>
+<meta name="theme-color" content="#050b08">
+<title>CyberOrigin 设备医生</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <span class="logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3v3m0 12v3M3 12h3m12 0h3"/>
-        <circle cx="12" cy="12" r="5"/>
-        <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
-      </svg>
-    </span>
+    <img class="brand-logo" src="cyberorigin-logo.jpg" alt="CyberOrigin">
     <div class="brand-txt">
       <b>设备医生</b>
-      <small>OrbbecCap</small>
+      <small>CyberOrigin · 现场运维工作台</small>
     </div>
   </div>
   <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
@@ -27,17 +21,17 @@
 
 <div class="tabbar-wrap">
   <nav class="tabbar" role="tablist">
-    <button class="tabbtn active" data-tab="doctor" role="tab">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+    <button class="tabbtn active" data-tab="doctor" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
       <span>设备体检</span>
     </button>
-    <button class="tabbtn" data-tab="inv" role="tab">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-      <span>身份核验</span>
+    <button class="tabbtn" data-tab="inv" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <span>身份与编号</span>
     </button>
-    <button class="tabbtn" data-tab="upg" role="tab">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
-      <span>升级设备</span>
+    <button class="tabbtn" data-tab="upg" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+      <span>升级与模型</span>
     </button>
   </nav>
 </div>
@@ -46,8 +40,9 @@
   <!-- 连接页 -->
   <section id="connectScreen">
     <div class="hero panel-hero">
+      <div class="eyebrow">CYBERORIGIN FIELD OPS</div>
       <h1>设备体检</h1>
-      <p>连接设备，检查音频、录制、同步与存储。</p>
+      <p>连接设备，检查音频、录制、同步与存储状态。</p>
     </div>
 
     <div class="card card-main">
@@ -89,7 +84,7 @@
         </button>
         <button class="btn ghost block" id="scanBtn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3m9 6h-3"/></svg>
-          <span>自动发现同一网络里的设备</span>
+          <span>自动发现同网段设备（含当前编号）</span>
         </button>
       </div>
       <div id="scanResult" class="scanlist"></div>
@@ -98,15 +93,30 @@
     <div class="card card-upg-entry">
       <div class="upg-entry-head">
         <div>
-          <h3>固件升级</h3>
-          <p id="homeFirmware">内置 OrbbecCap</p>
+          <h3>快捷升级与模型部署</h3>
+          <p id="homeFirmware">支持双目固件、六目固件与 YOLO 模型安装</p>
         </div>
         <span class="upg-emblem" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
         </span>
       </div>
-      <button class="btn ghost block" id="homeUpgBtn">
-        <span>打开升级</span>
+      <div class="quick-kind-grid">
+        <button class="quick-kind-btn" data-quick-kind="bino">
+          <b>双目设备</b>
+          <small id="homeBinoVer">OrbbecCap</small>
+        </button>
+        <button class="quick-kind-btn" data-quick-kind="six">
+          <b>六目设备</b>
+          <small id="homeSixVer">CyberCap2</small>
+        </button>
+        <button class="quick-kind-btn" data-quick-kind="yolo">
+          <b>YOLO 模型</b>
+          <small id="homeYoloVer">RKNN 模型</small>
+        </button>
+      </div>
+      <button class="btn cta-upgrade block" id="homeUpgBtn" style="margin-top:10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+        <span>进入升级与安装中心</span>
       </button>
     </div>
 
@@ -114,12 +124,12 @@
       <div class="rowhead">
         <div class="card-title small">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4m0-11-6.8 4"/></svg>
-          <h3>给 iPhone 用（局域网共享）</h3>
+          <h3>局域网协同共享（iPhone / 电脑）</h3>
         </div>
         <span class="status-pill" id="lanState">未开启</span>
       </div>
       <p class="muted desc">
-        开启后，iPhone 浏览器打开下方地址即可协同操作。需处于同一 Wi-Fi 或热点，用完可关闭。
+        开启后，同一 Wi-Fi 或热点下的浏览器打开下方地址即可协同操作，用完可关闭。
       </p>
       <div id="lanInfo" class="lan-panel hidden">
         <div class="lanrow">
@@ -149,7 +159,7 @@
           <p>手机连设备热点（密码 <code>cyber6688</code>）→ IP 填 <code>192.168.50.1</code>。</p>
         </div>
       </div>
-      <p class="muted footnote">体检与身份核验全程只读；修复和升级操作均需二次确认。</p>
+      <p class="muted footnote">体检与编号核验全程只读；修复、升级与模型部署均需二次确认。</p>
     </div>
 
     <div class="recent hidden" id="recentWrap">
@@ -158,17 +168,17 @@
     </div>
   </section>
 
-  <!-- 身份核验页 -->
+  <!-- 身份与编号页 -->
   <section id="invScreen" class="hidden">
-    <div class="hero small">
-      <div class="eyebrow">IDENTITY AUDIT</div>
-      <h1>设备身份核验</h1>
-      <p>手机热点或设备 AP 连上后，批量读取编号、序列号、UUID 与固件版本，快速定位“验证异常”。</p>
+    <div class="hero small panel-hero">
+      <div class="eyebrow">DEVICE INVENTORY &amp; ID</div>
+      <h1>设备编号与身份核验</h1>
+      <p>扫描同网段及头戴热点下联腕部，集中展示「当前编号」「连接路径」「版本」与「序列号」，快速定位目标机器。</p>
     </div>
 
     <div class="card">
       <label class="field">
-        <span>设备密码</span>
+        <span>设备 SSH 密码</span>
         <div class="input-wrap has-eye">
           <input id="invPw" type="password" autocomplete="off" placeholder="默认 cyber2077">
           <button type="button" class="eye-btn" data-eye="invPw" aria-label="显示或隐藏密码">
@@ -178,10 +188,10 @@
       </label>
       <button class="btn primary block" id="invScanBtn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-        <span>扫描本网段设备</span>
+        <span>扫描设备并读取编号</span>
       </button>
       <p class="muted desc" style="margin-bottom:0">
-        自动扫描手机当前所处网段（含热点），逐台只读核验身份信息，无需手填 IP。
+        自动识别双目 / 六目头戴与腕表（含经头戴跳板连接的腕部），编号读取失败时安全兜底为“-”，不阻塞列表加载。
       </p>
     </div>
 
@@ -191,25 +201,64 @@
         <h3>四维核验项（全部只读）</h3>
       </div>
       <div class="audit-grid">
-        <div><b>编号格式</b><span>校验 OC/CWL/CWR 前缀；标记 OC000 未配号。</span></div>
-        <div><b>序列号一致</b><span>比对 serial_id 与主板 serial_number。</span></div>
+        <div><b>当前编号</b><span>读 device_id.json 的 readable_name（OC/OWL/OWR/CC）。</span></div>
+        <div><b>序列号一致</b><span>比对 serial_id 与主板/CPU 序列号。</span></div>
         <div><b>UUID 合法性</b><span>检查 suit_id / device_id 是否全零或非法。</span></div>
-        <div><b>版本识别</b><span>头戴读 current/manifest，腕部读 VERSION/OTA。</span></div>
+        <div><b>版本与路径</b><span>识别直连或经头戴跳板路径及运行版本。</span></div>
       </div>
     </div>
 
     <div id="invSummaryWrap" class="hidden">
-      <div class="sec-title"><h2>核验结果</h2><span class="status-pill" id="invSummary"></span></div>
+      <div class="sec-title"><h2>设备清单（含当前编号）</h2><span class="status-pill" id="invSummary"></span></div>
+      <div class="card inv-table-card" id="invTableWrap">
+        <div class="table-scroll">
+          <table class="inv-table" id="invTable">
+            <thead>
+              <tr>
+                <th>设备 IP</th>
+                <th>连接路径</th>
+                <th>类型</th>
+                <th>当前编号</th>
+                <th>当前版本</th>
+                <th>机身序列号</th>
+                <th>状态/核验</th>
+              </tr>
+            </thead>
+            <tbody id="invTableBody"></tbody>
+          </table>
+        </div>
+        <p class="muted table-tip">左右滑动可查看完整列，点击任意行可定位对应设备明细。</p>
+      </div>
       <div id="invList"></div>
       <div id="invErrors" class="invErrors"></div>
     </div>
   </section>
 
-  <!-- 升级页 -->
+  <!-- 升级与模型页 -->
   <section id="upgScreen" class="hidden">
-    <div class="hero panel-hero firmware-hero">
+    <!-- 独立清晰的类型隔离入口 -->
+    <div class="kind-switcher" role="tablist" aria-label="选择安装类型">
+      <button type="button" class="kind-tab active" data-upg-kind="bino" role="tab" aria-selected="true">
+        <span class="kind-pill">双目</span>
+        <b>双目设备</b>
+        <small id="kindVerBino">OrbbecCap</small>
+      </button>
+      <button type="button" class="kind-tab" data-upg-kind="six" role="tab" aria-selected="false">
+        <span class="kind-pill six">六目</span>
+        <b>六目设备</b>
+        <small id="kindVerSix">CyberCap2</small>
+      </button>
+      <button type="button" class="kind-tab" data-upg-kind="yolo" role="tab" aria-selected="false">
+        <span class="kind-pill yolo">AI</span>
+        <b>YOLO 模型</b>
+        <small id="kindVerYolo">RKNN 热部署</small>
+      </button>
+    </div>
+
+    <div class="hero panel-hero firmware-hero" id="upgHero">
       <div>
-        <h1>固件升级</h1>
+        <div class="eyebrow" id="upgHeroEyebrow">BINOCULAR FIRMWARE · 双目专用</div>
+        <h1 id="upgHeroTitle">双目设备固件升级</h1>
         <p id="upgPkgHint">正在读取可用固件…</p>
       </div>
       <span class="firmware-version mono" id="upgPkgVer" hidden></span>
@@ -221,13 +270,13 @@
         <span class="progress-indicator" aria-hidden="true"></span>
       </div>
       <p class="muted" id="upgPhase" aria-live="polite"></p>
-      <button type="button" class="btn ghost block hidden" id="upgLastResult">查看结果</button>
+      <button type="button" class="btn ghost block hidden" id="upgLastResult">查看结果详情</button>
       <details class="disclosure"><summary>部署日志</summary><pre class="upglog" id="upgLog"></pre></details>
     </div>
 
     <div class="card upgrade-target">
       <div class="rowhead">
-        <h2>升级目标</h2>
+        <h2 id="upgTargetHeading">升级目标设备</h2>
         <span class="status-pill" id="upgDevState" aria-live="polite">待检查</span>
       </div>
       <form id="upgTargetForm">
@@ -235,14 +284,15 @@
           <span>设备 IP 地址</span>
           <input id="upgIp" class="mono" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.50.1">
         </label>
-        <div class="target-options">
-          <button type="button" class="chip" data-upg-preset="192.168.50.1">头戴</button>
-          <button type="button" class="chip" data-upg-preset="192.168.60.1">腕部</button>
+        <div class="target-options" id="upgPresets">
+          <button type="button" class="chip" data-upg-preset="192.168.50.1">头戴 192.168.50.1</button>
+          <button type="button" class="chip" data-upg-preset="192.168.60.1" id="upgWristPreset">腕部 192.168.60.1</button>
+          <button type="button" class="chip hidden" data-upg-preset="192.168.1.30" id="upgWiredPreset">有线 192.168.1.30</button>
           <button type="button" class="chip scan-option" id="upgScanBtn"><span>搜索设备</span></button>
         </div>
         <div id="upgFound" class="scanlist"></div>
         <details class="disclosure" id="upgCredentials">
-          <summary>设备密码</summary>
+          <summary>设备 SSH 密码（默认 cyber2077）</summary>
           <label class="field">
             <span>SSH 密码</span>
             <div class="input-wrap has-eye">
@@ -253,21 +303,35 @@
             </div>
           </label>
         </details>
-        <button class="btn primary block" id="upgStartBtn" type="submit"><span>检查并确认</span></button>
+
+        <!-- 高饱和度、高对比度的防呆主操作按钮 -->
+        <button class="btn cta-upgrade block" id="upgStartBtn" type="submit">
+          <span class="cta-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
+          </span>
+          <span class="cta-spin hidden" id="upgBtnSpin" aria-hidden="true"></span>
+          <span class="cta-text">
+            <b id="upgStartLabel">开始核对并升级双目固件</b>
+            <small id="upgStartSub">点击先读取设备编号与版本，确认后再写入</small>
+          </span>
+        </button>
       </form>
       <div id="upgDevVersions" class="hidden"></div>
     </div>
 
     <details class="card package-options" id="upgPackageOptions">
-      <summary>更换升级包</summary>
-      <button type="button" class="btn ghost block" id="upgPickBtn">选择 ZIP</button>
-      <button type="button" class="btn ghost block hidden" id="upgUseBundled">切回内置升级包</button>
+      <summary id="upgPkgSummary">更换或手动导入安装包（当前默认内置）</summary>
+      <p class="muted desc" id="upgPkgDesc" style="margin-top:4px">
+        默认已内置官方安装包。如需临时测试或覆盖，可从手机本地导入自定义包文件。
+      </p>
+      <button type="button" class="btn ghost block" id="upgPickBtn">从手机选择安装包文件</button>
+      <button type="button" class="btn ghost block hidden" id="upgUseBundled">切回默认内置包</button>
       <div id="upgManual" class="hidden">
         <label class="field">
-          <span>ZIP 文件路径</span>
-          <input id="upgZipPath" class="mono" autocomplete="off" placeholder="输入 ZIP 的完整路径">
+          <span id="upgManualLabel">本地包文件路径</span>
+          <input id="upgZipPath" class="mono" autocomplete="off" placeholder="输入文件完整路径">
         </label>
-        <button type="button" class="btn ghost block" id="upgLoadBtn">加载 ZIP</button>
+        <button type="button" class="btn ghost block" id="upgLoadBtn">加载文件</button>
       </div>
     </details>
   </section>
@@ -342,7 +406,7 @@
         </div>
         <span class="status-pill" id="upgQuickPkg" hidden></span>
       </div>
-      <button class="btn ghost block" id="upgQuickBtn">检查当前设备</button>
+      <button class="btn cta-upgrade block" id="upgQuickBtn">检查当前设备并升级</button>
     </div>
 
     <div class="sec-title"><h2>问题清单</h2><span class="status-pill" id="findCount"></span></div>
@@ -351,6 +415,11 @@
     <div class="sec-title"><h2>设备遥测数据</h2></div>
     <div class="card kv" id="devData"></div>
   </section>
+
+  <footer class="brand-footer">
+    <img src="cyberorigin-logo.jpg" alt="CyberOrigin">
+    <span>CyberOrigin Hardware Ops · 设备医生 v2.0</span>
+  </footer>
 </main>
 
 <!-- 底部操作条 -->
@@ -408,11 +477,11 @@
 <!-- 升级确认弹层 -->
 <div class="sheetwrap hidden" id="upgConfirmSheet" role="dialog" aria-modal="true" aria-labelledby="upgConfirmTitle">
   <div class="sheet">
-    <div class="sheetbar"><h2 id="upgConfirmTitle">确认升级</h2><button class="close" data-close="upgConfirmSheet" aria-label="关闭">✕</button></div>
+    <div class="sheetbar"><h2 id="upgConfirmTitle">确认操作</h2><button class="close" data-close="upgConfirmSheet" aria-label="关闭">✕</button></div>
     <div class="sheetbody" id="upgConfirmBody"></div>
     <div class="sheetfoot">
       <button class="btn ghost" data-close="upgConfirmSheet">取消</button>
-      <button class="btn danger" id="upgConfirmGo">开始升级</button>
+      <button class="btn cta-upgrade" id="upgConfirmGo">确认开始执行</button>
     </div>
   </div>
 </div>
@@ -420,7 +489,7 @@
 <!-- 升级结果弹层 -->
 <div class="sheetwrap hidden" id="upgResult" role="dialog" aria-modal="true" aria-labelledby="upgResultTitle">
   <div class="sheet">
-    <div class="sheetbar"><h2 id="upgResultTitle">升级结果</h2><button class="close" data-close="upgResult">✕</button></div>
+    <div class="sheetbar"><h2 id="upgResultTitle">执行结果</h2><button class="close" data-close="upgResult">✕</button></div>
     <div class="sheetbody" id="upgResultBody"></div>
     <div class="sheetfoot"><button class="btn ghost" id="upgResultRefresh">复核结果</button><button class="btn primary" data-close="upgResult">知道了</button></div>
   </div>

@@ -3,12 +3,14 @@ package com.orbbeccap.doctor;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -36,6 +38,8 @@ public class MainActivity extends Activity {
     private static final Object BOOT_LOCK = new Object();
     private static boolean sBooted = false;
     private static final int REQ_PICK_ZIP = 41;
+    private static final int REQ_PICK_PKG = 42;
+    private volatile String pendingPickKind = "bino";
 
     private WebView web;
     private TextView status;
@@ -45,23 +49,23 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AssetExport.init(this);
-        getWindow().setStatusBarColor(Color.parseColor("#070c16"));
-        getWindow().setNavigationBarColor(Color.parseColor("#070c16"));
+        getWindow().setStatusBarColor(Color.parseColor("#050b08"));
+        getWindow().setNavigationBarColor(Color.parseColor("#050b08"));
 
         FrameLayout root = new FrameLayout(this);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(Color.parseColor("#070c16"));
+        root.setBackgroundColor(Color.parseColor("#050b08"));
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#070c16"));
+        web.setBackgroundColor(Color.parseColor("#050b08"));
         web.setVisibility(View.INVISIBLE);
 
         status = new TextView(this);
-        status.setTextColor(Color.parseColor("#8ea1bd"));
+        status.setTextColor(Color.parseColor("#7ddcb0"));
         status.setTextSize(14);
         status.setGravity(Gravity.CENTER);
         status.setPadding(40, 0, 40, 0);
-        status.setText("正在启动设备医生…\n首次启动约需几秒");
+        status.setText("正在启动 CyberOrigin 设备医生…\n首次启动约需几秒");
         status.setOnClickListener(v -> {
             if (status.getText().toString().startsWith("启动失败")) {
                 status.setText("正在重试…");
@@ -164,14 +168,20 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public void pickZip() {
+            pickPackage("bino");
+        }
+
+        @JavascriptInterface
+        public void pickPackage(final String kind) {
+            pendingPickKind = (kind == null || kind.trim().isEmpty()) ? "bino" : kind.trim();
             ui.post(() -> {
                 try {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     i.addCategory(Intent.CATEGORY_OPENABLE);
                     i.setType("*/*");
                     i.putExtra(Intent.EXTRA_MIME_TYPES,
-                            new String[]{"application/zip", "application/octet-stream", "*/*"});
-                    startActivityForResult(i, REQ_PICK_ZIP);
+                            new String[]{"application/zip", "application/gzip", "application/x-gzip", "application/octet-stream", "*/*"});
+                    startActivityForResult(i, "bino".equals(pendingPickKind) ? REQ_PICK_ZIP : REQ_PICK_PKG);
                 } catch (Exception e) {
                     toastOnUi("无法打开文件选择器：" + e.getMessage());
                 }
@@ -213,19 +223,40 @@ public class MainActivity extends Activity {
         ui.post(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show());
     }
 
+    private String queryDisplayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = c.getString(idx);
+                    if (name != null && !name.trim().isEmpty()) {
+                        return name.replaceAll("[\\\\/:*?\"<>|]", "_");
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_ZIP || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if ((requestCode != REQ_PICK_ZIP && requestCode != REQ_PICK_PKG)
+                || resultCode != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
         final Uri uri = data.getData();
-        toastOnUi("正在导入升级包…");
+        final String kind = requestCode == REQ_PICK_ZIP ? "bino" : pendingPickKind;
+        toastOnUi("正在导入安装包…");
         new Thread(() -> {
             try {
                 File dir = getExternalFilesDir(null);
                 if (dir == null) dir = getFilesDir();
-                File dest = new File(dir, "upgrade-package.zip");
+                String originalName = queryDisplayName(uri);
+                String fallbackName = "yolo".equals(kind) ? "model.rknn"
+                        : ("six".equals(kind) ? "cyber-cap-package.tar.gz" : "upgrade-package.zip");
+                File dest = new File(dir, originalName.isEmpty() ? fallbackName : originalName);
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      FileOutputStream out = new FileOutputStream(dest)) {
                     if (in == null) throw new RuntimeException("无法读取所选文件");
@@ -234,8 +265,16 @@ public class MainActivity extends Activity {
                     while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 }
                 final String path = dest.getAbsolutePath();
-                ui.post(() -> web.evaluateJavascript(
-                        "window.onDoctorZip&&window.onDoctorZip(" + JSONObject.quote(path) + ")", null));
+                ui.post(() -> {
+                    if (requestCode == REQ_PICK_ZIP) {
+                        web.evaluateJavascript(
+                                "window.onDoctorZip&&window.onDoctorZip(" + JSONObject.quote(path) + ")", null);
+                    } else {
+                        web.evaluateJavascript(
+                                "window.onDoctorPackage&&window.onDoctorPackage("
+                                        + JSONObject.quote(path) + "," + JSONObject.quote(kind) + ")", null);
+                    }
+                });
             } catch (Exception e) {
                 toastOnUi("导入失败：" + e.getMessage());
             }

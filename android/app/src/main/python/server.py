@@ -279,6 +279,9 @@ echo __INV_SERIAL__
 head -c 129 /product/serial_number 2>/dev/null
 echo
 sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | head -1
+echo __INV_COMPAT__
+tr '\000' ' ' < /proc/device-tree/compatible 2>/dev/null
+echo
 echo __INV_ROLE__
 awk 'BEGIN{s=0} /^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[device\][[:space:]]*$/);next} s && /^[[:space:]]*type[[:space:]]*=/{sub(/^[^=]*=/,"");gsub(/[[:space:]]/,"");print}' /product/factory/deviceinfo.ini 2>/dev/null
 echo __INV_VER__
@@ -286,6 +289,7 @@ readlink /customer/orbbeccap/current 2>/dev/null
 grep -m1 '"version"' /customer/orbbeccap/current/manifest.json 2>/dev/null
 cat /root/cyberwrist/VERSION 2>/dev/null
 cat /var/lib/cyber-cap/ota/installed_version 2>/dev/null
+cat /var/lib/cyber-cap/installed_version 2>/dev/null
 echo __INV_END__
 """
 
@@ -311,6 +315,7 @@ def parse_inventory(host, text, via="直连"):
     serial_lines = _inv_section(text, "SERIAL").splitlines()
     board_serial = serial_lines[0].strip() if serial_lines else ""
     cpu_serial = serial_lines[1].strip() if len(serial_lines) > 1 else ""
+    compat = _inv_section(text, "COMPAT").lower()
     role = _inv_section(text, "ROLE").strip()
     ver_lines = [x.strip() for x in _inv_section(text, "VER").splitlines() if x.strip()]
 
@@ -350,13 +355,16 @@ def parse_inventory(host, text, via="直连"):
     if not version and ver_lines:
         version = ver_lines[0][:40]
 
-    if "cyber-wrist" in idfile or role in ("1", "2"):
+    if "cyber-wrist" in idfile or role in ("1", "2") or "rv1106" in compat:
         kind = "wrist"
-    elif "cyber-cap" in idfile or role == "0":
+    elif "cyber-cap" in idfile or role == "0" or "rk3576" in compat:
         kind = "head"
     else:
         kind = "unknown"
-    kind_name = {"head": "头戴", "wrist": "腕部", "unknown": "未知"}.get(kind)
+    if kind == "head" and ("/etc/cyber-cap/" in idfile or "rk3576" in compat) and role != "0":
+        kind_name = "六目头戴"
+    else:
+        kind_name = {"head": "头戴", "wrist": "腕部", "unknown": "未知"}.get(kind)
 
     issues = []
 
@@ -409,23 +417,84 @@ def parse_inventory(host, text, via="直连"):
     }
 
 
-def inventory_probe(host, password, port=22):
+def _probe_via_client(client, host, via="直连"):
+    out, _err = core.exec_read(client, INV_SCRIPT, timeout=25)
+    return parse_inventory(host, out, via=via)
+
+
+def inventory_probe_group(host, password, port=22):
+    """Probe a target host (and any wrists behind its AP via direct-tcpip); returns (items, errors)."""
+    from ssh_common import open_ssh
+    import device_versions as dv
+
+    pw = (password or "").strip() or DEFAULT_PASSWORD
+    client = None
     last = None
-    for user in ("root", "orbbec"):
-        c = None
+    try:
         try:
-            c = connect_device(host, user, password, port, on_log=log_line)
-            out, _err = core.exec_read(c, INV_SCRIPT, timeout=25)
-            return parse_inventory(host, out)
+            client, _user, used_pw = open_ssh(
+                host, password=pw, port=port, users=("root", "cat", "orbbec"), allow_factory=True, timeout=6
+            )
+            head_item = _probe_via_client(client, host, via="直连")
         except Exception as exc:
-            last = exc
-        finally:
-            if c is not None:
-                try:
-                    c.close()
-                except Exception:
-                    pass
-    raise last or RuntimeError("无法连接设备")
+            # Fallback to connect_device (JavaSSH) if Paramiko transport failed in restricted env
+            try:
+                for user in ("root", "cat", "orbbec"):
+                    try:
+                        c = connect_device(host, user, pw, port, on_log=log_line)
+                        try:
+                            return [_probe_via_client(c, host, via="直连")], []
+                        finally:
+                            c.close()
+                    except Exception as e2:
+                        last = e2
+                raise last or exc
+            except Exception as final_exc:
+                raise final_exc from exc
+
+        items = [head_item]
+        errors = []
+        if head_item["kind"] == "head":
+            try:
+                ap_out, _ = core.exec_read(client, dv.AP_CMD, timeout=8)
+            except Exception:
+                ap_out = ""
+            try:
+                ap_candidates = dv._candidates(ap_out) or []
+            except Exception:
+                ap_candidates = []
+            transport = client.get_transport() if hasattr(client, "get_transport") else None
+            if transport and ap_candidates:
+                via_label = "经头戴 " + (head_item.get("name") or host)
+                for wip in ap_candidates:
+                    w_client = None
+                    try:
+                        with transport.open_channel("direct-tcpip", (wip, 22), ("127.0.0.1", 0), timeout=4) as ch:
+                            w_client, _, _ = open_ssh(
+                                wip, password=used_pw, port=22, users=("root", "cat", "orbbec"),
+                                allow_factory=True, sock=ch, timeout=5
+                            )
+                            items.append(_probe_via_client(w_client, wip, via=via_label))
+                    except Exception as wexc:
+                        errors.append({"host": "%s (%s)" % (wip, via_label), "error": friendly_error(wexc)})
+                    finally:
+                        if w_client is not None:
+                            try:
+                                w_client.close()
+                            except Exception:
+                                pass
+        return items, errors
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+def inventory_probe(host, password, port=22):
+    items, _errors = inventory_probe_group(host, password, port=port)
+    return items[0]
 
 
 INV_STATE = {"items": [], "errors": [], "mode": "", "checked": ""}
@@ -447,17 +516,24 @@ def job_inventory(mode, ip, password):
         hosts = [ip]
         log_line("核验 %s 的身份 ..." % ip)
     items, errors = [], []
+    seen_keys = set()
     from concurrent.futures import ThreadPoolExecutor, as_completed
     with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = {ex.submit(inventory_probe, h, password): h for h in hosts}
+        futs = {ex.submit(inventory_probe_group, h, password): h for h in hosts}
         for fut in as_completed(futs):
             host = futs[fut]
             try:
-                item = fut.result()
-                items.append(item)
-                log_line("%s：%s %s（%s）" % (host, item["kind_name"],
-                                              item["name"] or "未配号",
-                                              "通过" if item["ok"] else "未通过"))
+                grp_items, grp_errs = fut.result()
+                for item in grp_items:
+                    dedup_key = (item.get("host"), item.get("via"), item.get("serial"))
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+                    items.append(item)
+                    log_line("%s（%s）：%s %s（%s）" % (
+                        item["host"], item["via"], item["kind_name"],
+                        item["name"] or "未配号", "通过" if item["ok"] else "未通过"))
+                errors.extend(grp_errs)
             except Exception as exc:
                 msg = friendly_error(exc)
                 errors.append({"host": host, "error": msg})
@@ -536,7 +612,48 @@ def html_escape(s):
     return _html.escape(str(s or ""))
 
 
-def scan_network():
+def _quick_identity_enrich(found, password):
+    """Best-effort fast read of device number/role/version on discovered SSH IPs; never drops or blocks hosts."""
+    if not found:
+        return found
+    from concurrent.futures import ThreadPoolExecutor
+    import device_versions as dv
+    from ssh_common import open_ssh
+
+    pw = (password or "").strip() or DEFAULT_PASSWORD
+
+    def _probe(entry):
+        ip = entry["ip"]
+        out = dict(entry, name="", role="", family="", version="", serial="")
+        client = None
+        try:
+            client, _, _ = open_ssh(ip, password=pw, users=("root", "cat"), allow_factory=True, timeout=2.5)
+            ident = dv._identity(ip, dv._read(client, dv.VERSION_CMD))
+            out.update({
+                "name": ident.get("name") or "",
+                "role": ident.get("role") or "",
+                "family": ident.get("family") or "",
+                "version": ident.get("version") or "",
+                "serial": ident.get("serial") or "",
+            })
+        except Exception:
+            pass
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+        return out
+
+    head = found[:12]
+    tail = found[12:]
+    with ThreadPoolExecutor(max_workers=min(6, len(head))) as ex:
+        enriched = list(ex.map(_probe, head))
+    return enriched + [dict(e, name="", role="", family="", version="", serial="") for e in tail]
+
+
+def scan_network(password=None, enrich=False):
     details = core.local_ipv4_details()
     local = sorted(ip for _, ip, _ in details)
     targets = set(CANDIDATE_IPS)
@@ -564,6 +681,8 @@ def scan_network():
         if banner and banner.startswith(b"SSH-2.0"):
             text = banner.split(b"\r\n", 1)[0].split(b"\n", 1)[0]
             found.append({"ip": ip, "banner": text.decode("ascii", "replace").strip()[:80]})
+    if enrich and found:
+        found = _quick_identity_enrich(found, password)
     return {"local": local, "nets": nets, "found": found}
 
 
@@ -687,7 +806,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(lan_state())
         if path == "/api/scan":
             try:
-                return self._json(scan_network())
+                return self._json(scan_network(
+                    password=body.get("password") or DEFAULT_PASSWORD,
+                    enrich=bool(body.get("enrich", True)),
+                ))
             except Exception as exc:
                 return self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 500)
         if path == "/api/inventory":
@@ -725,22 +847,32 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/upgrade/prepare":
             try:
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
-                pkg = upgrade_engine.prepare(body.get("path") or "")
+                pkg = upgrade_engine.prepare(
+                    body.get("path") or "",
+                    target_kind=body.get("target_kind") or "bino",
+                )
             except Exception as exc:
                 return self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 400)
             return self._json({"ok": True, "pkg": pkg})
         if path == "/api/upgrade/prepare_bundled":
             try:
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
-                pkg = upgrade_engine.prepare_bundled()
+                pkg = upgrade_engine.prepare_bundled(
+                    target_kind=body.get("target_kind") or "bino",
+                )
             except Exception as exc:
                 return self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 400)
             return self._json({"ok": True, "pkg": pkg})
         if path == "/api/upgrade/precheck":
             try:
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
-                info = upgrade_engine.precheck(body.get("ip") or "", body.get("password") or DEFAULT_PASSWORD,
-                                               int(body.get("port") or 22), body.get("serial") or "")
+                info = upgrade_engine.precheck(
+                    body.get("ip") or "",
+                    body.get("password") or DEFAULT_PASSWORD,
+                    int(body.get("port") or 22),
+                    body.get("serial") or "",
+                    target_kind=body.get("target_kind") or "bino",
+                )
             except Exception as exc:
                 return self._json({"error": friendly_error(exc)}, 502)
             return self._json(info)
@@ -752,14 +884,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": friendly_error(exc)}, 502)
         if path == "/api/upgrade/start":
             if body.get("confirm") is not True:
-                return self._json({"error": "升级必须二次确认"}, 400)
+                return self._json({"error": "升级或安装必须二次确认"}, 400)
             try:
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
                 with LOCK:
                     if JOB["state"] == "running":
                         return self._json({"error": "已有体检、核验或修复任务在运行，请稍等"}, 409)
-                    info = upgrade_engine.start(body.get("ip") or "", body.get("password") or DEFAULT_PASSWORD,
-                                                body.get("serial") or "", body.get("wrists"), body.get("package_sha256"))
+                    info = upgrade_engine.start(
+                        body.get("ip") or "",
+                        body.get("password") or DEFAULT_PASSWORD,
+                        body.get("serial") or "",
+                        body.get("wrists"),
+                        body.get("package_sha256"),
+                        target_kind=body.get("target_kind") or "bino",
+                    )
             except Exception as exc:
                 return self._json({"error": friendly_error(exc)}, 400)
             return self._json(info)
