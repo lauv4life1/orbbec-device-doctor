@@ -1,6 +1,6 @@
-# Android 主交付工程（2.0）
+# Android 主交付工程（2.5）
 
-包名 `com.orbbeccap.doctor`，`versionCode 10 / versionName 2.0`，minSdk 29 / targetSdk 34。
+包名 `com.orbbeccap.doctor`，`versionCode 15 / versionName 2.5`，minSdk 29 / targetSdk 34。
 
 技术栈：Android WebView + Chaquopy(Python 3.13) + 本地 HTTP 服务(127.0.0.1:8765) + JSch(SSH)。
 
@@ -27,18 +27,18 @@ android/
         │   ├── ssh_common.py           公共 Paramiko SSH/SFTP + SHA-256 工具
         │   ├── javassh.py              Python 侧的 JSch 桥
         │   └── android_entry.py        启动入口，覆写 server.connect_device
-        ├── assets/web/                 前端页面（index.html / app.js / app.css / demo*.json / cyberorigin-logo.jpg）
-        └── res/drawable/ic_launcher.xml
+        ├── assets/web/                 前端页面（index.html / app.js / app.css / cam_player.html / demo*.json / logo）
+        └── res/                        mipmap 自适应图标 + values/colors.xml
 ```
 
 ## ⚠️ 内置升级包不在本仓库
 
-三份二进制资源是供应商发布物，**不入公开仓库**（`.gitignore` 已忽略），只保留版本号与说明文件便于溯源：
+四份二进制资源是供应商发布物，**不入公开仓库**（`.gitignore` 已忽略），只保留版本号与说明文件便于溯源：
 
 | 路径 | 内容 | 大小 | 保留的元数据 |
 | --- | --- | --- | --- |
 | `assets/upgrade_pkg/` | 双目固件 **0.4.19**（`orbbeccap-0.4.19-armhf.tar.gz.bin`、`hand_bigin2.img`、设备脚本、`ssh-release.pub`） | ~11 MB | — |
-| `assets/upgrade_pkg_six/` | 六目固件 **2.6.99**（`cyber-cap-2.6.99-aarch64.tar.gz.bin`） | 36.7 MB | `VERSION` / `RELEASE_NOTES_2.6.99.md` |
+| `assets/upgrade_pkg_six/` | 六目固件 **2.6.99**（`cyber-cap-2.6.99-aarch64.tar.gz.bin`）+ 腕部固件 **1.8.92**（`cyber-wrist-1.8.92-armhf.tar.gz.bin`，含 `yolov8n.rknn`） | 36.7 + 9.4 MB | `VERSION` / `WRIST_VERSION` / `RELEASE_NOTES_*.md` |
 | `assets/yolo_pkg/` | YOLO 手势模型 `hand_yolo_640x416.rknn`（yolo11n） | 13 MB | `VERSION` / `hand-model.sha256` |
 
 要从零编译，需把这三份放回对应路径。校验值：
@@ -64,7 +64,7 @@ export GRADLE_USER_HOME=<gradle-home>
 gradle --no-daemon assembleRelease
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`（2.0 约 106 MB）。
+产物：`app/build/outputs/apk/release/app-release.apk`（2.5 约 166 MB）。
 
 `abiFilters` 目前是 `arm64-v8a + x86_64`。x86_64 只用于模拟器，现场设备跑 arm64 —— **只保留 arm64 可把包压到约 56 MB**。
 
@@ -84,11 +84,24 @@ python tools/build_apk.py <原APK> <输出APK> [--polished]
 
 `--polished` 时使用当前 `app/src/main/` 下的 python 与 web 资源（即本仓库源码），否则只换固件、沿用原 APK 内的应用代码。
 
+## 第三条路径：`tools/patch_apk_web.py`（2.5 就是这样出的）
+
+只改网页、不碰 Android 原生程序与 Python 服务时，用这个更精确。它读 v2.4 原包，二进制改 `AndroidManifest.xml` 里的 versionName / versionCode（校验 `2.4` 与 `14` 精确匹配，否则拒绝），替换 `assets/web/` 全部文件，保留 zip 对齐，输出未签名 APK。
+
+```bash
+python tools/patch_apk_web.py app-release-2.4.apk build/doctor-2.5-unsigned.apk
+apksigner sign --ks <keystore> --out build/doctor-2.5.apk build/doctor-2.5-unsigned.apk
+```
+
+脚本内置底座 SHA-256 校验（`0a2afc3b…ac32f`），换底座会直接报错。重建结果与 [v2.5 发布包](../releases/tag/v2.5) 逐字节一致。
+
+⚠️ 这条路不包含 python / java 的改动。2.5 之前 2.4 已把 python 侧改完（经 `.pyc` 与仓库源码逐字节核对一致），所以只换 web 是安全的；以后若动了 python，必须走 Gradle 全量构建。
+
 ## 与其它形态的关系
 
 | 形态 | 目录 | 状态 |
 | --- | --- | --- |
-| Android APK | `android/`（本目录） | **主交付**，2.0 |
+| Android APK | `android/`（本目录） | **主交付**，2.5 |
 | 桌面 Tkinter 版 | `源码/` | 停在 v1.0，无升级功能，仅历史留存 |
 | 局域网 Web 版 | `手机版/设备医生-手机版/` | 与 APK 同源 `doctor_core.py`，可独立跑 |
 | 早期只读单文件版 | `旧版-只读体检/` | 仅体检，无修复 |
