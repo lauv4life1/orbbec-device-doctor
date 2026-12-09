@@ -9,7 +9,7 @@ import java.io.InputStream;
 /** 把 APK 内置的双目 / 六目 / YOLO 升级资源复制到应用私有目录，供升级引擎直接使用。 */
 public final class AssetExport {
     private static final String ASSET = "upgrade_pkg";
-    private static final String REVISION = "4";
+    private static final String REVISION = "7";
     private static Context sCtx;
 
     private AssetExport() {}
@@ -23,9 +23,14 @@ public final class AssetExport {
     }
 
     public static String bundledVersionFor(String assetDir) {
-        if (sCtx == null || assetDir == null || assetDir.trim().isEmpty()) return "";
-        try (InputStream in = sCtx.getAssets().open(assetDir.trim() + "/VERSION")) {
-            byte[] buf = new byte[64];
+        return bundledFileFor(assetDir, "VERSION");
+    }
+
+    public static String bundledFileFor(String assetDir, String fileName) {
+        if (sCtx == null || assetDir == null || assetDir.trim().isEmpty()
+                || fileName == null || fileName.trim().isEmpty()) return "";
+        try (InputStream in = sCtx.getAssets().open(assetDir.trim() + "/" + fileName.trim())) {
+            byte[] buf = new byte[128];
             int n = in.read(buf);
             if (n <= 0) return "";
             return new String(buf, 0, n, "UTF-8").trim();

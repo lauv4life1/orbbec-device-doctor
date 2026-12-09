@@ -33,6 +33,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
       <span>升级与模型</span>
     </button>
+    <button class="tabbtn" data-tab="cam" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+      <span>实时镜头</span>
+    </button>
   </nav>
 </div>
 
@@ -264,14 +268,52 @@
       <span class="firmware-version mono" id="upgPkgVer" hidden></span>
     </div>
 
+    <div class="compat-banner hidden" id="upgBinoCompatBanner">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      <div>
+        <b>v0.4.17+ 固件已统一兼容</b>
+        <small>不再区分单头戴与头腕模式；将按「先头戴、后在线腕部（并行）」自动适配全部在线双目设备。</small>
+      </div>
+    </div>
+
+    <div class="card upg-config-card hidden" id="upgConfigCard">
+      <div class="upg-cfg-block" id="upgModeBlock">
+        <div class="upg-cfg-head">
+          <span>六目升级模式</span>
+          <small class="muted" id="upgModeNote">可按现场需求选择是否同步升级腕表</small>
+        </div>
+        <div class="upg-opt-grid" id="upgModeGrid">
+          <button type="button" class="upg-opt-btn active" data-upg-mode="head_wrists" id="upgModeHeadWrists">
+            <b>头戴 + 腕部</b>
+            <small id="upgModeWristsSub">先升六目头戴，再并行升在线腕表</small>
+          </button>
+          <button type="button" class="upg-opt-btn" data-upg-mode="head_only" id="upgModeHeadOnly">
+            <b>仅升六目头戴</b>
+            <small id="upgModeOnlySub">只更新六目头戴，不改动已连腕表</small>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div class="card upgrade-progress hidden" id="upgLogCard">
       <div class="rowhead">
-        <h2 id="upgRunState" aria-live="polite">升级进度</h2>
-        <span class="progress-indicator" aria-hidden="true"></span>
+        <div class="upg-state-head">
+          <span class="progress-indicator" aria-hidden="true"></span>
+          <h2 id="upgRunState" aria-live="polite">升级进度</h2>
+        </div>
+        <span class="upg-timer mono" id="upgElapsed">00:00</span>
       </div>
-      <p class="muted" id="upgPhase" aria-live="polite"></p>
+      <div class="upg-overall" id="upgOverallBox">
+        <div class="upg-overall-top">
+          <span class="upg-headline" id="upgPhase" aria-live="polite">准备开始…</span>
+          <b class="upg-pct mono" id="upgPct">0%</b>
+        </div>
+        <div class="upg-bar-track"><i class="upg-bar-fill" id="upgBarFill" style="width:0%"></i></div>
+        <p class="muted upg-sub" id="upgSubPhase"></p>
+      </div>
+      <div class="upg-dev-list" id="upgDevProgress"></div>
       <button type="button" class="btn ghost block hidden" id="upgLastResult">查看结果详情</button>
-      <details class="disclosure"><summary>部署日志</summary><pre class="upglog" id="upgLog"></pre></details>
+      <details class="disclosure"><summary>查看详细部署日志</summary><pre class="upglog" id="upgLog"></pre></details>
     </div>
 
     <div class="card upgrade-target">
@@ -350,6 +392,7 @@
         <button type="button" class="mini-btn" id="switchDevBtn">切换设备</button>
       </div>
       <div class="devgrid">
+        <div><span>当前编号</span><b class="mono" id="devNo">—</b></div>
         <div><span>序列号 SN</span><b class="mono" id="devSn">—</b></div>
         <div><span>固件版本</span><b class="mono" id="devVer">—</b></div>
         <div><span>设备角色</span><b id="devRole">—</b></div>
@@ -402,11 +445,14 @@
       <div class="rowhead">
         <div class="card-title small">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m0 0-5 5m5-5 5 5"/><path d="M5 19h14"/></svg>
-          <h3>整机升级</h3>
+          <h3>现场快捷操作</h3>
         </div>
         <span class="status-pill" id="upgQuickPkg" hidden></span>
       </div>
-      <button class="btn cta-upgrade block" id="upgQuickBtn">检查当前设备并升级</button>
+      <div class="quick-act-grid">
+        <button class="btn cta-upgrade block" id="upgQuickBtn">检查当前设备并升级</button>
+        <button class="btn ghost block" id="resCameraBtn" type="button">实时镜头预览</button>
+      </div>
     </div>
 
     <div class="sec-title"><h2>问题清单</h2><span class="status-pill" id="findCount"></span></div>
@@ -416,9 +462,92 @@
     <div class="card kv" id="devData"></div>
   </section>
 
+  <!-- 实时镜头预览与检测页 -->
+  <section id="camScreen" class="hidden">
+    <div class="hero panel-hero">
+      <div class="eyebrow">LIVE CAMERA &amp; INSPECTION · 镜头预览</div>
+      <h1>实时镜头与检测</h1>
+      <p>自动识别局域网或头戴热点连接，先探活镜头服务再在 App 内直接加载实时画面。</p>
+    </div>
+
+    <div class="card cam-net-card">
+      <div class="rowhead">
+        <div class="cam-net-head">
+          <span class="status-pill" id="camNetBadge">检测网络中</span>
+          <b id="camNetLabel">正在识别网络拓扑…</b>
+        </div>
+        <button type="button" class="btn ghost sm" id="camCtxRefreshBtn">刷新网络</button>
+      </div>
+      <p class="muted desc" id="camNetDesc" style="margin:8px 0 0">支持普通路由器局域网 Wi-Fi，也支持直连头戴 AP 热点（192.168.50.1）。</p>
+    </div>
+
+    <div class="card">
+      <form id="camForm">
+        <label class="field">
+          <span>目标头戴 IP 或预览 URL</span>
+          <input id="camTarget" class="mono" autocomplete="off" placeholder="例如 192.168.50.1 或 http://192.168.2.108:8080/stream">
+        </label>
+        <div class="cam-chips">
+          <button type="button" class="cam-chip" id="camApChip">热点默认 192.168.50.1</button>
+          <button type="button" class="cam-chip hidden" id="camActiveChip"></button>
+          <button type="button" class="cam-chip" id="camScanBtn">扫描头戴设备</button>
+        </div>
+        <div id="camRecentRow" class="cam-chips hidden"></div>
+        <details class="disclosure" id="camAdvDetails">
+          <summary>端口与路径高级配置（默认 HTTP 80 /）</summary>
+          <div class="cam-adv-grid">
+            <label class="field">
+              <span>自定义端口</span>
+              <input id="camPort" class="mono" inputmode="numeric" placeholder="留空自动探测 80/8080">
+            </label>
+            <label class="field">
+              <span>路径（Path）</span>
+              <input id="camPath" class="mono" value="/" placeholder="/">
+            </label>
+          </div>
+        </details>
+        <div class="cam-btn-row">
+          <button type="submit" class="btn primary block" id="camOpenBtn">检测并打开实时镜头</button>
+          <button type="button" class="btn ghost block" id="camProbeOnlyBtn">仅测连通性</button>
+        </div>
+      </form>
+      <div id="camFoundList" class="cam-found-list"></div>
+    </div>
+
+    <div class="card cam-probe-card hidden" id="camProbeCard">
+      <div class="rowhead">
+        <h3 id="camProbeTitle">连通性与流服务校验</h3>
+        <span class="status-pill" id="camProbePill">待检测</span>
+      </div>
+      <p id="camProbeMsg" class="cam-probe-msg"></p>
+      <p id="camProbeMeta" class="muted mono cam-probe-meta"></p>
+      <p id="camProbeHint" class="cam-probe-hint hidden"></p>
+      <div class="cam-btn-row hidden" id="camProbeActions">
+        <button type="button" class="btn primary block" id="camLaunchBtn">打开内置实时画面</button>
+        <button type="button" class="btn ghost block" id="camExtBtn">外部浏览器打开</button>
+      </div>
+    </div>
+
+    <div class="card cam-inline-card hidden" id="camInlineCard">
+      <div class="cam-inline-head">
+        <strong id="camInlineTitle">内置实时画面</strong>
+        <div class="cam-inline-tools">
+          <button type="button" class="btn ghost sm" id="camInlineReload">刷新</button>
+          <button type="button" class="btn ghost sm" id="camInlineFull">全屏</button>
+          <button type="button" class="btn ghost sm" id="camInlineExt">浏览器打开</button>
+        </div>
+      </div>
+      <div class="cam-viewport" id="camViewport">
+        <img id="camInlineImg" class="hidden" alt="头戴实时镜头画面">
+        <iframe id="camInlineFrame" class="hidden" referrerpolicy="no-referrer" allow="camera; microphone; autoplay; fullscreen"></iframe>
+        <div id="camInlineEmpty" class="cam-inline-empty hidden"></div>
+      </div>
+    </div>
+  </section>
+
   <footer class="brand-footer">
     <img src="cyberorigin-logo.jpg" alt="CyberOrigin">
-    <span>CyberOrigin Hardware Ops · 设备医生 v2.0</span>
+    <span>CyberOrigin Hardware Ops · 设备医生 v2.5</span>
   </footer>
 </main>
 

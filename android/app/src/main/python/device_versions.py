@@ -4,10 +4,12 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from ssh_common import DEFAULT_PASSWORD, open_ssh
+from ssh_common import DEFAULT_PASSWORD, decode_text, open_ssh
 
 VERSION_CMD = r"""echo @@SN; head -c 129 /product/serial_number 2>/dev/null; echo
 echo @@CPU_SN; sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | head -1
+tr -d '\000' < /sys/firmware/devicetree/base/serial-number 2>/dev/null; echo
+tr -d '\000' < /proc/device-tree/serial-number 2>/dev/null; echo
 echo @@COMPAT; tr '\000' ' ' < /proc/device-tree/compatible 2>/dev/null; echo
 echo @@ROLE
 awk '/^[[:space:]]*\[/{device=($0 ~ /^[[:space:]]*\[device\][[:space:]]*$/)}
@@ -72,7 +74,7 @@ VERSION = re.compile(r"v?(\d+\.\d+(?:\.\d+)*(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?)
 
 def _read(client, command):
     _, out, _ = client.exec_command(command, timeout=8)
-    return out.read(32768).decode("utf-8", "replace")
+    return decode_text(out.read(32768))
 
 
 def _parse_idfile(block):
@@ -105,17 +107,26 @@ def _parse_idfile(block):
 def _identity(host, raw):
     pairs = re.split(r"^@@([A-Z_]+)[ \t]*(?:\r?\n|$)", raw, flags=re.M)[1:]
     sections = dict(zip(pairs[::2], pairs[1::2]))
+    if "END" not in sections:
+        raise RuntimeError("未能完整读取设备信息")
     board_sn = sections.get("SN", "").strip()
-    cpu_sn = sections.get("CPU_SN", "").strip()
+    cpu_lines = [line.strip() for line in sections.get("CPU_SN", "").splitlines() if line.strip()]
+    cpu_sn = next(
+        (s for s in cpu_lines if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", s) and s.lower() != "unknown" and s.strip("0")),
+        "",
+    )
     serial = board_sn or cpu_sn
-    if ("END" not in sections or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", serial)
-            or serial.lower() == "unknown" or not serial.strip("0")):
-        raise RuntimeError("未能核验设备序列号")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", serial) or serial.lower() == "unknown" or not serial.strip("0"):
+        serial = ""
 
     compat = sections.get("COMPAT", "").lower()
     model = sections.get("ROLE", "").strip()
     idfile, ident = _parse_idfile(sections.get("IDFILE", ""))
     name = str(ident.get("readable_name") or "").strip()
+    if not serial:
+        file_sn = str(ident.get("serial_id") or "").strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", file_sn) and file_sn.lower() != "unknown" and file_sn.strip("0"):
+            serial = file_sn
 
     role = ROLES.get(model, "unknown")
     if role == "unknown":
@@ -222,7 +233,7 @@ def read_versions(host, password, port=22, previous=(), expected_serial="", targ
     allow_factory = target_kind in ("six", "yolo")
     with _connect(host, pw, port, users=users, allow_factory=allow_factory) as head:
         target = _identity(host, _read(head, VERSION_CMD))
-        if expected_serial and target["serial"] != expected_serial:
+        if expected_serial and target["serial"] and target["serial"] != expected_serial:
             raise RuntimeError("设备序列号已变化，请重新选择设备")
         devices = [target]
         if target["role"] not in ("head", "unknown"):

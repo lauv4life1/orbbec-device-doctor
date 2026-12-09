@@ -29,6 +29,7 @@ captures/
 android/app/src/main/assets/upgrade_pkg/
 android/app/src/main/assets/upgrade_pkg_six/*
 !android/app/src/main/assets/upgrade_pkg_six/VERSION
+!android/app/src/main/assets/upgrade_pkg_six/WRIST_VERSION
 !android/app/src/main/assets/upgrade_pkg_six/RELEASE_NOTES_*.md
 android/app/src/main/assets/yolo_pkg/*.rknn
 

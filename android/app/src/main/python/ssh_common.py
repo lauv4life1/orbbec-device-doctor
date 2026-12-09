@@ -55,6 +55,17 @@ def connect_one(host, username, password, port=22, sock=None, timeout=5):
         raise
 
 
+def decode_text(raw):
+    if isinstance(raw, str):
+        return raw
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
 def open_ssh(host, password=None, port=22, users=DEFAULT_USERS, allow_factory=False, sock=None, timeout=5):
     """Try candidate SSH users (and optional factory password) until one authenticates.
 
@@ -68,8 +79,9 @@ def open_ssh(host, password=None, port=22, users=DEFAULT_USERS, allow_factory=Fa
         pw_list.append(FACTORY_PASSWORD)
 
     last_exc = None
-    for user in users:
-        for secret in pw_list:
+    # Try primary password across all candidate users before falling back to factory password.
+    for secret in pw_list:
+        for user in users:
             try:
                 client = connect_one(host, user, secret, port=port, sock=sock, timeout=timeout)
                 return client, user, secret

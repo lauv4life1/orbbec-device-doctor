@@ -8,6 +8,7 @@
   · 采集全部只读；修复动作必须前端二次确认，且服务端再次校验 confirm
 """
 import argparse
+import collections
 import hmac
 import io
 import json
@@ -15,15 +16,17 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import traceback
+import zlib
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
@@ -191,10 +194,34 @@ def start_job(kind, fn):
 def job_connect(host, user, password, port):
     log_line("连接 %s ..." % host)
     close_client()
-    c = connect_device(host, user, password, port, on_log=log_line)
+    pw = (password or "").strip() or DEFAULT_PASSWORD
+    users = (user,) if user else ("root", "cat", "orbbec")
+    pw_list = [pw]
+    if not user and pw == DEFAULT_PASSWORD and "temppwd" not in pw_list:
+        pw_list.append("temppwd")
+    c = None
+    used_user = users[0]
+    used_pw = pw
+    last_exc = None
+    for secret in pw_list:
+        for u in users:
+            try:
+                c = connect_device(host, u, secret, port, on_log=log_line)
+                used_user, used_pw = u, secret
+                break
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                if "认证" in msg or "Auth" in msg or "密码" in msg or "Authentication" in type(exc).__name__:
+                    continue
+                raise
+        if c is not None:
+            break
+    if c is None:
+        raise last_exc or RuntimeError("SSH 认证失败，无法连接 %s" % host)
     try:
         # collect() 需要凭据经头戴通道只读读取左右腕的 PPS 明细
-        c._doctor_host, c._doctor_user, c._doctor_password = host, user, password
+        c._doctor_host, c._doctor_user, c._doctor_password = host, used_user, used_pw
         c._doctor_port = port
     except Exception:
         pass
@@ -208,7 +235,7 @@ def job_connect(host, user, password, port):
             pass
         raise
     with LOCK:
-        STATE.update({"client": c, "diag": diag, "host": host, "user": user, "port": port,
+        STATE.update({"client": c, "diag": diag, "host": host, "user": used_user, "port": port,
                       "repair_results": None})
         JOB["result"] = {"diag": diag.as_dict()}
     log_line("体检完成：健康分 %d，问题 %d 项" % (diag.overall, len(diag.findings)))
@@ -278,7 +305,13 @@ done
 echo __INV_SERIAL__
 head -c 129 /product/serial_number 2>/dev/null
 echo
-sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | head -1
+{
+  sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | head -1
+  tr -d '\000' < /sys/firmware/devicetree/base/serial-number 2>/dev/null
+  echo
+  tr -d '\000' < /proc/device-tree/serial-number 2>/dev/null
+  echo
+} | awk 'NF {print; exit}'
 echo __INV_COMPAT__
 tr '\000' ' ' < /proc/device-tree/compatible 2>/dev/null
 echo
@@ -613,7 +646,7 @@ def html_escape(s):
 
 
 def _quick_identity_enrich(found, password):
-    """Best-effort fast read of device number/role/version on discovered SSH IPs; never drops or blocks hosts."""
+    """Best-effort fast read of device number/role/version (plus linked wrists) on discovered SSH IPs."""
     if not found:
         return found
     from concurrent.futures import ThreadPoolExecutor
@@ -624,10 +657,24 @@ def _quick_identity_enrich(found, password):
 
     def _probe(entry):
         ip = entry["ip"]
-        out = dict(entry, name="", role="", family="", version="", serial="")
+        out = dict(entry, name="", role="", family="", version="", serial="", wrists=[])
         client = None
+        used_pw = pw
         try:
-            client, _, _ = open_ssh(ip, password=pw, users=("root", "cat"), allow_factory=True, timeout=2.5)
+            try:
+                client, _, used_pw = open_ssh(
+                    ip, password=pw, users=("root", "cat", "orbbec"), allow_factory=True, timeout=4.5
+                )
+            except Exception:
+                # Fallback to JavaSSH if Paramiko cannot connect in restricted environments
+                for u in ("root", "cat", "orbbec"):
+                    try:
+                        client = connect_device(ip, u, pw, 22)
+                        break
+                    except Exception:
+                        client = None
+                if client is None:
+                    return out
             ident = dv._identity(ip, dv._read(client, dv.VERSION_CMD))
             out.update({
                 "name": ident.get("name") or "",
@@ -636,6 +683,38 @@ def _quick_identity_enrich(found, password):
                 "version": ident.get("version") or "",
                 "serial": ident.get("serial") or "",
             })
+            # If this is a headset over Paramiko, also quickly read linked wrist numbers via direct-tcpip.
+            transport = client.get_transport() if hasattr(client, "get_transport") else None
+            if transport and ident.get("role") == "head":
+                try:
+                    cands = dv._candidates(dv._read(client, dv.AP_CMD)) or []
+                except Exception:
+                    cands = []
+                wrists = []
+                for wip in cands[:4]:
+                    wc = None
+                    try:
+                        with transport.open_channel("direct-tcpip", (wip, 22), ("127.0.0.1", 0), timeout=2.5) as ch:
+                            wc, _, _ = open_ssh(
+                                wip, password=used_pw, users=("root", "cat", "orbbec"),
+                                allow_factory=True, sock=ch, timeout=3.0
+                            )
+                            wi = dv._identity(wip, dv._read(wc, dv.VERSION_CMD))
+                            wrists.append({
+                                "ip": wip,
+                                "name": wi.get("name") or "",
+                                "role": wi.get("role") or "",
+                                "version": wi.get("version") or "",
+                            })
+                    except Exception:
+                        pass
+                    finally:
+                        if wc is not None:
+                            try:
+                                wc.close()
+                            except Exception:
+                                pass
+                out["wrists"] = wrists
         except Exception:
             pass
         finally:
@@ -650,7 +729,7 @@ def _quick_identity_enrich(found, password):
     tail = found[12:]
     with ThreadPoolExecutor(max_workers=min(6, len(head))) as ex:
         enriched = list(ex.map(_probe, head))
-    return enriched + [dict(e, name="", role="", family="", version="", serial="") for e in tail]
+    return enriched + [dict(e, name="", role="", family="", version="", serial="", wrists=[]) for e in tail]
 
 
 def scan_network(password=None, enrich=False):
@@ -684,6 +763,646 @@ def scan_network(password=None, enrich=False):
     if enrich and found:
         found = _quick_identity_enrich(found, password)
     return {"local": local, "nets": nets, "found": found}
+
+
+COMMON_CAMERA_PORTS = (80, 8080, 8000, 8090)
+
+
+def camera_context():
+    details = core.local_ipv4_details()
+    wifi_ifs = []
+    for name, ip, plen in details:
+        if core.is_cellular_if(name):
+            continue
+        wifi_ifs.append({"ifname": name, "ip": ip, "prefix": plen})
+    ap_if = next((x for x in wifi_ifs if x["ip"].startswith("192.168.50.")), None)
+    if ap_if:
+        net_mode = "ap"
+        net_label = "头戴热点直连模式 (AP)"
+        gateway = "192.168.50.1"
+        net_desc = "手机当前接入 %s（%s），默认头戴 IP 为 192.168.50.1" % (ap_if["ip"], ap_if["ifname"])
+    elif wifi_ifs:
+        first = wifi_ifs[0]
+        net_mode = "lan"
+        net_label = "局域网 Wi-Fi 模式 (LAN)"
+        gateway = ""
+        net_desc = "当前处于局域网 Wi-Fi（%s / %s），请使用扫描到的头戴 IP 或手动输入" % (first["ip"], first["ifname"])
+    else:
+        net_mode = "none"
+        net_label = "未检测到 Wi-Fi / 热点"
+        gateway = ""
+        net_desc = "请先让手机连接头戴 Wi-Fi 热点，或与头戴设备处于同一局域网 Wi-Fi"
+
+    with LOCK:
+        active_host = STATE["host"] or ""
+        diag = STATE["diag"]
+        active_role = ""
+        active_name = ""
+        if diag:
+            d = diag.as_dict()
+            active_role = d.get("role") or ""
+            active_name = d.get("id_name") or ""
+
+    suggested_ip = ""
+    if net_mode == "ap":
+        suggested_ip = active_host if active_host.startswith("192.168.50.") else "192.168.50.1"
+    elif active_host:
+        suggested_ip = active_host
+
+    return {
+        "net_mode": net_mode,
+        "net_label": net_label,
+        "net_desc": net_desc,
+        "gateway": gateway,
+        "local_ifs": wifi_ifs,
+        "active_host": active_host,
+        "active_role": active_role,
+        "active_name": active_name,
+        "suggested_ip": suggested_ip,
+        "default_port": 80,
+    }
+
+
+def _parse_camera_target(raw_target, raw_port=None, raw_path="/"):
+    text = (raw_target or "").strip()
+    if not text:
+        raise ValueError("请输入头戴设备 IP 或预览地址，例如 192.168.50.1")
+    explicit_port = False
+    if "://" in text:
+        parsed = urlparse(text)
+        scheme = (parsed.scheme or "http").lower()
+        if scheme not in ("http", "https", "rtsp"):
+            raise ValueError("不支持的协议：%s（仅支持 http / https / rtsp）" % scheme)
+        host = (parsed.hostname or "").strip()
+        try:
+            url_port = parsed.port
+        except ValueError:
+            raise ValueError("地址中的端口号无效，请填写 1~65535")
+        req_path = parsed.path or "/"
+        if parsed.query:
+            req_path = "%s?%s" % (req_path, parsed.query)
+    else:
+        scheme = "http"
+        if "/" in text:
+            host_part, _, rest = text.partition("/")
+            req_path = "/" + rest
+        else:
+            host_part = text
+            req_path = "/"
+        url_port = None
+        if ":" in host_part:
+            h, _, p = host_part.partition(":")
+            host = h.strip()
+            if not p.isdigit():
+                raise ValueError("端口号格式无效：%s" % p)
+            url_port = int(p)
+        else:
+            host = host_part.strip()
+
+    if not host:
+        raise ValueError("未能识别目标主机或 IP 地址")
+    if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", host):
+        octets = [int(x) for x in host.split(".")]
+        if any(o < 0 or o > 255 for o in octets):
+            raise ValueError("IPv4 地址格式超出范围：%s" % host)
+    elif not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+        raise ValueError("设备 IP 或主机名格式无效：%s" % host)
+
+    if raw_port is not None and str(raw_port).strip() != "":
+        try:
+            req_port = int(str(raw_port).strip())
+        except ValueError:
+            raise ValueError("端口号格式无效：%s" % raw_port)
+        explicit_port = True
+    elif url_port is not None:
+        req_port = url_port
+        explicit_port = True
+    else:
+        req_port = 554 if scheme == "rtsp" else (443 if scheme == "https" else 80)
+
+    if req_port < 1 or req_port > 65535:
+        raise ValueError("端口号必须介于 1~65535 之间")
+
+    custom_path = (raw_path or "").strip()
+    if req_path == "/" and custom_path and custom_path != "/":
+        req_path = custom_path if custom_path.startswith("/") else ("/" + custom_path)
+    if not req_path.startswith("/"):
+        req_path = "/" + req_path
+
+    def _fmt_url(sc, h, pt, pth):
+        default_pt = 554 if sc == "rtsp" else (443 if sc == "https" else 80)
+        port_s = "" if pt == default_pt else (":%d" % pt)
+        return "%s://%s%s%s" % (sc, h, port_s, pth)
+
+    return {
+        "scheme": scheme,
+        "host": host,
+        "port": req_port,
+        "explicit_port": explicit_port,
+        "path": req_path,
+        "url": _fmt_url(scheme, host, req_port, req_path),
+        "fmt_url": _fmt_url,
+    }
+
+
+def _probe_single_endpoint(scheme, host, port, req_path, timeout=2.5):
+    t0 = time.time()
+    sock = socket.create_connection((host, port), timeout=timeout)
+    try:
+        sock.settimeout(timeout)
+        if scheme == "https":
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+        if scheme == "rtsp":
+            req = ("OPTIONS rtsp://%s:%d%s RTSP/1.0\r\nCSeq: 1\r\n\r\n" % (host, port, req_path)).encode("ascii")
+            sock.sendall(req)
+            head = sock.recv(1024).decode("latin-1", "replace")
+            latency_ms = max(1, int((time.time() - t0) * 1000))
+            if head.startswith("RTSP/"):
+                return {
+                    "ok": True,
+                    "status_code": 200,
+                    "content_type": "application/rtsp",
+                    "stream_kind": "rtsp",
+                    "inline_supported": False,
+                    "latency_ms": latency_ms,
+                }
+            raise ValueError("端口 %d 虽可连通，但未返回 RTSP 协议响应" % port)
+
+        host_hdr = host if port in (80, 443) else ("%s:%d" % (host, port))
+        req = (
+            "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
+            "User-Agent: OrbbecDoctor/2.3\r\nAccept: */*\r\n\r\n" % (req_path, host_hdr)
+        ).encode("ascii", "replace")
+        sock.sendall(req)
+        buf = b""
+        while len(buf) < 16384 and b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        header_bytes, sep, body_prefix = buf.partition(b"\r\n\r\n")
+        header_text_pre = header_bytes.decode("latin-1", "replace")
+        is_html_pre = "text/html" in header_text_pre.lower()
+        target_prefix_len = 8192 if is_html_pre else 512
+        if sep and len(body_prefix) < target_prefix_len:
+            deadline = time.time() + 0.45
+            while len(body_prefix) < target_prefix_len and time.time() < deadline:
+                try:
+                    sock.settimeout(max(0.08, deadline - time.time()))
+                    extra = sock.recv(4096)
+                    if not extra:
+                        break
+                    body_prefix += extra
+                except Exception:
+                    break
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+    latency_ms = max(1, int((time.time() - t0) * 1000))
+    header_text = header_bytes.decode("latin-1", "replace")
+    lines = header_text.split("\r\n")
+    status_line = lines[0] if lines else ""
+    m = re.match(r"^HTTP/\d+\.\d+\s+(\d{3})", status_line)
+    if not m:
+        raise ValueError("目标端口 %d 已连通，但返回的不是有效 HTTP 镜头页面" % port)
+    code = int(m.group(1))
+    headers = {}
+    for ln in lines[1:]:
+        k, _, v = ln.partition(":")
+        if _:
+            headers[k.strip().lower()] = v.strip()
+    ctype = headers.get("content-type", "")
+    ctype_low = ctype.lower()
+    snippet_text = body_prefix.decode("utf-8", "replace")
+    snippet_low = snippet_text[:1024].lower()
+
+    extra_meta = {}
+    if "multipart/x-mixed-replace" in ctype_low:
+        stream_kind = "mjpeg"
+    elif ctype_low.startswith("image/"):
+        stream_kind = "image"
+    elif "text/html" in ctype_low or "<html" in snippet_low or "<!doctype html" in snippet_low:
+        if "/f?cam=" in snippet_text and "/state" in snippet_text:
+            stream_kind = "cybercap_preview"
+            extra_meta = _extract_cybercap_preview_meta(scheme, host, port, snippet_text)
+        else:
+            stream_kind = "html"
+    else:
+        stream_kind = "http"
+
+    if code in (404, 410) or code >= 500:
+        return {
+            "ok": False,
+            "status_code": code,
+            "content_type": ctype,
+            "stream_kind": stream_kind,
+            "inline_supported": False,
+            "latency_ms": latency_ms,
+            "error": "目标端口 %d 返回 HTTP %d（路径 %s 无可用画面，请确认镜头服务配置）" % (port, code, req_path),
+        }
+    out = {
+        "ok": True,
+        "status_code": code,
+        "content_type": ctype,
+        "stream_kind": stream_kind,
+        "inline_supported": True,
+        "latency_ms": latency_ms,
+    }
+    out.update(extra_meta)
+    return out
+
+
+def _http_get_bytes(scheme, host, port, req_path, timeout=2.2, max_bytes=8 * 1024 * 1024):
+    t0 = time.time()
+    sock = socket.create_connection((host, port), timeout=timeout)
+    try:
+        sock.settimeout(timeout)
+        if scheme == "https":
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+        host_hdr = host if port in (80, 443) else ("%s:%d" % (host, port))
+        req = (
+            "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
+            "User-Agent: OrbbecDoctor/2.4\r\nAccept: */*\r\n\r\n" % (req_path, host_hdr)
+        ).encode("ascii", "replace")
+        sock.sendall(req)
+        chunks = []
+        total = 0
+        header_end = -1
+        content_len = None
+        buf = b""
+        while total < max_bytes:
+            data = sock.recv(16384)
+            if not data:
+                break
+            chunks.append(data)
+            total += len(data)
+            if header_end == -1:
+                buf = b"".join(chunks)
+                idx = buf.find(b"\r\n\r\n")
+                if idx != -1:
+                    header_end = idx
+                    hdr_txt = buf[:idx].decode("latin-1", "replace")
+                    for ln in hdr_txt.split("\r\n")[1:]:
+                        k, _, v = ln.partition(":")
+                        if _ and k.strip().lower() == "content-length":
+                            try:
+                                content_len = int(v.strip())
+                            except ValueError:
+                                pass
+                    if content_len is not None and len(buf) >= header_end + 4 + content_len:
+                        break
+            elif content_len is not None and total >= header_end + 4 + content_len:
+                break
+        raw = buf if (header_end != -1 and not chunks[1:]) else b"".join(chunks)
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+    rtt_ms = max(1, int((time.time() - t0) * 1000))
+    hdr_bytes, sep, body = raw.partition(b"\r\n\r\n")
+    if not sep:
+        raise ValueError("HTTP 响应不完整")
+    lines = hdr_bytes.decode("latin-1", "replace").split("\r\n")
+    m = re.match(r"^HTTP/\d+\.\d+\s+(\d{3})", lines[0] if lines else "")
+    code = int(m.group(1)) if m else 0
+    headers = {}
+    for ln in lines[1:]:
+        k, _, v = ln.partition(":")
+        if _:
+            headers[k.strip().lower()] = v.strip()
+    if "content-length" in headers:
+        try:
+            body = body[:int(headers["content-length"])]
+        except ValueError:
+            pass
+    return code, headers, body, rtt_ms
+
+
+def _parse_cams_js(html_text):
+    m = re.search(r"var\s+CAMS\s*=\s*(\[.*?\])\s*;", html_text, re.S)
+    if not m:
+        return [{"id": 0, "name": "左目"}, {"id": 1, "name": "右目"}]
+    raw = m.group(1)
+    # Convert JS object literal keys (id:, name:, rot:, W:, C:) to valid JSON.
+    js_fixed = re.sub(r"([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:", r'\1"\2":', raw)
+    try:
+        cams = json.loads(js_fixed)
+        if isinstance(cams, list) and cams:
+            return cams
+    except Exception:
+        pass
+    return [{"id": 0, "name": "左目"}, {"id": 1, "name": "右目"}]
+
+
+def _extract_cybercap_preview_meta(scheme, host, port, html_text):
+    cams = _parse_cams_js(html_text)
+    rm = re.search(r"REFRESH_MS\s*=\s*(\d+)", html_text)
+    raw_refresh_ms = int(rm.group(1)) if rm else 1000
+    state_obj = {}
+    try:
+        code, _hdrs, body, _rtt = _http_get_bytes(
+            scheme, host, port, "/state?t=%d" % int(time.time() * 1000), timeout=1.1, max_bytes=32768)
+        if code == 200:
+            state_obj = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        pass
+    return {
+        "cameras": cams,
+        "raw_refresh_ms": raw_refresh_ms,
+        "recording": state_obj.get("recording"),
+        "device_name": state_obj.get("name") or "",
+    }
+
+
+CAMERA_STREAM_MODES = {
+    "safe": {"label": "护腕稳连", "target_fps": 3.5, "max_mbps": 2.6, "min_gap_ms": 110},
+    "smooth": {"label": "流畅自适应", "target_fps": 8.0, "max_mbps": 5.2, "min_gap_ms": 45},
+    "turbo": {"label": "高刷单目", "target_fps": 14.0, "max_mbps": 8.5, "min_gap_ms": 16},
+}
+_CAM_PROXY_LOCK = threading.Lock()
+_CAM_HOSTS = {}
+
+
+def _cam_host_entry(key):
+    with _CAM_PROXY_LOCK:
+        entry = _CAM_HOSTS.get(key)
+        if entry is None:
+            entry = {
+                "lock": threading.Lock(),
+                "next_allowed": 0.0,
+                "last_state_at": 0.0,
+                "recording": None,
+                "device_name": "",
+                "last_crc": {},
+                "dup_count": {},
+                "poll_times": collections.deque(maxlen=40),
+                "unique_times": collections.deque(maxlen=40),
+                "tx_samples": collections.deque(maxlen=40),
+                "ema_rtt_ms": 0.0,
+            }
+            _CAM_HOSTS[key] = entry
+        return entry
+
+
+def camera_stream_frame(host, port=80, scheme="http", cam=0, mode="safe"):
+    try:
+        spec = _parse_camera_target("%s://%s:%s/" % (scheme or "http", host or "", port or 80))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "cooldown_ms": 800}
+
+    if spec["scheme"] not in ("http", "https"):
+        return {"ok": False, "error": "仅支持 HTTP/HTTPS 镜头流代理", "cooldown_ms": 800}
+
+    try:
+        cam_id = max(0, min(8, int(cam)))
+    except Exception:
+        cam_id = 0
+    mode_key = mode if mode in CAMERA_STREAM_MODES else "safe"
+    cfg = CAMERA_STREAM_MODES[mode_key]
+    key = (spec["scheme"], spec["host"], spec["port"])
+    st = _cam_host_entry(key)
+
+    with st["lock"]:
+        now = time.time()
+        wait_s = st["next_allowed"] - now
+        if 0 < wait_s <= 0.9:
+            time.sleep(wait_s)
+        now = time.time()
+
+        # Refresh /state cleanly inside the same serialized slot every ~2.2s so /state never races /f.
+        if now - st["last_state_at"] >= 2.2:
+            try:
+                sc, _sh, sb, _sr = _http_get_bytes(
+                    spec["scheme"], spec["host"], spec["port"],
+                    "/state?t=%d" % int(now * 1000), timeout=1.0, max_bytes=32768)
+                if sc == 200:
+                    sj = json.loads(sb.decode("utf-8", "replace"))
+                    if isinstance(sj, dict):
+                        st["recording"] = sj.get("recording")
+                        st["device_name"] = sj.get("name") or st["device_name"]
+                st["last_state_at"] = time.time()
+            except Exception:
+                st["last_state_at"] = now - 1.2
+
+        ts_ms = int(time.time() * 1000)
+        try:
+            code, hdrs, body, rtt_ms = _http_get_bytes(
+                spec["scheme"], spec["host"], spec["port"],
+                "/f?cam=%d&t=%d" % (cam_id, ts_ms), timeout=2.2, max_bytes=6 * 1024 * 1024)
+        except socket.timeout:
+            st["ema_rtt_ms"] = max(st["ema_rtt_ms"], 800.0)
+            st["next_allowed"] = time.time() + 0.6
+            return {
+                "ok": False, "status_code": 504, "recording": st["recording"],
+                "device_name": st["device_name"], "rtt_ms": 2200, "cooldown_ms": 600,
+                "congestion": True,
+                "reason": "读取镜头画面超时（热点可能拥塞），已暂停保护腕部连接",
+            }
+        except Exception as exc:
+            st["next_allowed"] = time.time() + 0.7
+            return {
+                "ok": False, "status_code": 502, "recording": st["recording"],
+                "device_name": st["device_name"], "rtt_ms": 0, "cooldown_ms": 700,
+                "congestion": False,
+                "reason": "镜头连接中断（%s）" % exc,
+            }
+
+        done_at = time.time()
+        st["ema_rtt_ms"] = rtt_ms if st["ema_rtt_ms"] <= 0 else (0.7 * st["ema_rtt_ms"] + 0.3 * rtt_ms)
+
+        if code == 503:
+            txt = body.decode("utf-8", "replace").strip()
+            is_not_rec = "not recording" in txt.lower()
+            if is_not_rec:
+                st["recording"] = False
+            st["next_allowed"] = done_at + 0.45
+            return {
+                "ok": False, "status_code": 503,
+                "recording": False if is_not_rec else st["recording"],
+                "device_name": st["device_name"], "rtt_ms": rtt_ms, "cooldown_ms": 450,
+                "congestion": False,
+                "reason": "设备当前未在录制（开录后自动输出实时画面）" if is_not_rec else "相机尚无可用图像帧，请稍候…",
+            }
+
+        is_jpeg = code == 200 and len(body) > 100 and (
+            "image/jpeg" in hdrs.get("content-type", "").lower() or body[:2] == b"\xff\xd8"
+        )
+        if not is_jpeg:
+            st["next_allowed"] = done_at + 0.5
+            return {
+                "ok": False, "status_code": code, "recording": st["recording"],
+                "device_name": st["device_name"], "rtt_ms": rtt_ms, "cooldown_ms": 500,
+                "congestion": False,
+                "reason": "未收到有效图像帧（HTTP %s）" % code,
+            }
+
+        st["recording"] = True
+        st["poll_times"].append(done_at)
+        st["tx_samples"].append((done_at, len(body)))
+        crc = zlib.crc32(body)
+        is_unique = (st["last_crc"].get(cam_id) != crc)
+        st["last_crc"][cam_id] = crc
+        if is_unique:
+            st["unique_times"].append(done_at)
+            st["dup_count"][cam_id] = 0
+        else:
+            st["dup_count"][cam_id] = st["dup_count"].get(cam_id, 0) + 1
+
+        # Compute rolling FPS & Mbps over recent 2.5s window.
+        cutoff = done_at - 2.5
+        polls = [t for t in st["poll_times"] if t >= cutoff]
+        uniques = [t for t in st["unique_times"] if t >= cutoff]
+        txs = [(t, n) for (t, n) in st["tx_samples"] if t >= cutoff]
+        span = max(0.6, done_at - polls[0]) if len(polls) >= 2 else max(0.5, rtt_ms / 1000.0)
+        poll_fps = round(len(polls) / span, 1) if len(polls) >= 2 else round(1000.0 / max(100, rtt_ms), 1)
+        unique_fps = round(len(uniques) / span, 1) if len(uniques) >= 2 else (poll_fps if is_unique else 0.0)
+        total_bits = sum(n for _, n in txs) * 8.0
+        bw_mbps = round(total_bits / span / 1e6, 2)
+
+        # Compute adaptive wrist-safe cooldown (prevents 2.4GHz SYN43711/8821cu AP saturation & 3s wrist timeouts).
+        target_period_ms = int(1000.0 / cfg["target_fps"])
+        base_gap_ms = max(cfg["min_gap_ms"], target_period_ms - rtt_ms)
+        bw_gap_ms = int((len(body) * 8.0 / (cfg["max_mbps"] * 1e6)) * 1000.0) - rtt_ms
+        congestion = (rtt_ms > 230) or (st["ema_rtt_ms"] > 200)
+        congestion_gap_ms = min(650, int((max(rtt_ms, st["ema_rtt_ms"]) - 150) * 1.4)) if congestion else 0
+        dups = st["dup_count"].get(cam_id, 0)
+        dup_gap_ms = min(260, 65 * min(4, dups)) if dups >= 2 else 0
+
+        cooldown_ms = min(900, max(cfg["min_gap_ms"], base_gap_ms, bw_gap_ms, congestion_gap_ms, dup_gap_ms))
+        st["next_allowed"] = done_at + (cooldown_ms / 1000.0)
+
+        return {
+            "ok": True,
+            "jpeg": body,
+            "bytes": len(body),
+            "rtt_ms": rtt_ms,
+            "recording": st["recording"],
+            "device_name": st["device_name"],
+            "unique": is_unique,
+            "unique_fps": unique_fps,
+            "poll_fps": poll_fps,
+            "bw_mbps": bw_mbps,
+            "cooldown_ms": cooldown_ms,
+            "congestion": congestion,
+        }
+
+
+def camera_probe(target, port=None, path="/"):
+    ctx = camera_context()
+    try:
+        spec = _parse_camera_target(target, raw_port=port, raw_path=path)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "error": str(exc),
+            "hint": "请检查输入格式，例如头戴热点 192.168.50.1 或局域网 IP 192.168.2.108。",
+            "context": ctx,
+        }
+
+    host = spec["host"]
+    scheme = spec["scheme"]
+    req_path = spec["path"]
+    try_ports = [spec["port"]]
+    if not spec["explicit_port"] and scheme == "http":
+        for p in COMMON_CAMERA_PORTS:
+            if p not in try_ports:
+                try_ports.append(p)
+
+    errors = []
+    timed_out = False
+    refused = False
+    http_err = None
+
+    for idx, pt in enumerate(try_ports):
+        probe_timeout = 2.4 if idx == 0 else 1.1
+        try:
+            res = _probe_single_endpoint(scheme, host, pt, req_path, timeout=probe_timeout)
+            url = spec["fmt_url"](scheme, host, pt, req_path)
+            if res["ok"]:
+                kind_zh = {
+                    "cybercap_preview": "头戴自适应流代理（已优化帧率与护腕稳连）",
+                    "html": "网页实时控制台",
+                    "mjpeg": "MJPEG 实时视频流",
+                    "image": "实时图像帧",
+                    "rtsp": "RTSP 视频流（需外部播放器）",
+                    "http": "HTTP 服务页面",
+                }.get(res["stream_kind"], "实时画面")
+                out = {
+                    "ok": True,
+                    "url": url,
+                    "host": host,
+                    "port": pt,
+                    "scheme": scheme,
+                    "path": req_path,
+                    "status_code": res["status_code"],
+                    "content_type": res["content_type"],
+                    "stream_kind": res["stream_kind"],
+                    "kind_zh": kind_zh,
+                    "inline_supported": res["inline_supported"],
+                    "latency_ms": res["latency_ms"],
+                    "message": "已连通 %s:%d（%s，延迟 %d ms）" % (host, pt, kind_zh, res["latency_ms"]),
+                    "context": ctx,
+                }
+                for ek in ("cameras", "raw_refresh_ms", "recording", "device_name"):
+                    if ek in res:
+                        out[ek] = res[ek]
+                return out
+            http_err = res.get("error") or ("HTTP %s" % res.get("status_code"))
+            errors.append(http_err)
+        except ConnectionRefusedError:
+            refused = True
+            errors.append("端口 %d 拒绝连接" % pt)
+        except socket.timeout:
+            timed_out = True
+            errors.append("端口 %d 连接超时" % pt)
+            # If the primary port itself timed out (unreachable host / firewall), check SSH once instead of waiting on all ports.
+            if idx == 0:
+                break
+        except OSError as exc:
+            errors.append("端口 %d 网络异常（%s）" % (pt, exc))
+            if idx == 0:
+                break
+        except ValueError as exc:
+            errors.append(str(exc))
+
+    ssh_banner = core.probe_ssh(host, timeout=0.9)
+    if http_err:
+        msg = http_err
+        hint = "HTTP 服务已响应但未输出画面，可检查端口/路径设置或尝试「外部浏览器打开」。"
+    elif ssh_banner:
+        msg = "设备 %s（SSH 在线）已开机，但镜头预览服务（%s）未响应" % (
+            host, " / ".join(str(p) for p in try_ports))
+        hint = "请确认头戴端已启动相机预览/Web 画面服务（默认 HTTP 80 端口），或在“端口/路径配置”中修改实际端口。"
+    elif timed_out:
+        msg = "连接 %s 超时，设备未响应" % host
+        hint = "请确认头戴已开机且与手机处于同一 Wi-Fi，或手机已连接头戴热点（192.168.50.1）；如手机弹出“无网络是否保持连接”请选择保持。"
+    elif refused:
+        msg = "目标 %s 端口未开启（%s）" % (host, "、".join(errors[:2]))
+        hint = "目标主机在线但镜头预览端口未监听，请检查头戴端预览服务是否启动，或核对自定义端口号。"
+    else:
+        msg = "无法连接至 %s：%s" % (host, "；".join(errors[:2]) or "网络不可达")
+        hint = "请确认手机 Wi-Fi/热点连接状态，以及目标 IP 是否正确。"
+
+    return {
+        "ok": False,
+        "host": host,
+        "port": spec["port"],
+        "url": spec["url"],
+        "ssh_reachable": bool(ssh_banner),
+        "error": msg,
+        "hint": hint,
+        "context": ctx,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -783,6 +1502,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(upgrade_engine.state_snapshot())
         if path == "/api/upgrade/bundled":
             return self._json(upgrade_engine.bundled_info())
+        if path == "/api/camera/context":
+            return self._json(camera_context())
+        if path == "/api/camera/frame":
+            qs = parse_qs(urlparse(self.path).query)
+            res = camera_stream_frame(
+                host=(qs.get("host") or [""])[0],
+                port=(qs.get("port") or ["80"])[0],
+                scheme=(qs.get("scheme") or ["http"])[0],
+                cam=(qs.get("cam") or ["0"])[0],
+                mode=(qs.get("mode") or ["safe"])[0],
+            )
+            if res.get("ok"):
+                extra = {
+                    "X-Cam-Ok": "1",
+                    "X-Cam-Recording": "1" if res.get("recording") else "0",
+                    "X-Cam-Device": quote(res.get("device_name") or ""),
+                    "X-Cam-Rtt-Ms": str(res.get("rtt_ms") or 0),
+                    "X-Cam-Bytes": str(res.get("bytes") or 0),
+                    "X-Cam-Unique": "1" if res.get("unique") else "0",
+                    "X-Cam-Unique-Fps": str(res.get("unique_fps") or 0),
+                    "X-Cam-Poll-Fps": str(res.get("poll_fps") or 0),
+                    "X-Cam-Bw-Mbps": str(res.get("bw_mbps") or 0),
+                    "X-Cam-Cooldown-Ms": str(res.get("cooldown_ms") or 80),
+                    "X-Cam-Congestion": "1" if res.get("congestion") else "0",
+                }
+                return self._send(200, res["jpeg"], "image/jpeg", extra=extra)
+            return self._json(res)
         rel = path.lstrip("/")
         if rel and os.path.isfile(os.path.join(WEB_DIR, rel)):
             return self._static(rel)
@@ -829,7 +1575,7 @@ class Handler(BaseHTTPRequestHandler):
             if not host:
                 return self._json({"error": "请填写设备 IP"}, 400)
             job = start_job("connect", lambda: job_connect(
-                host, body.get("user") or "root",
+                host, (body.get("user") or "").strip(),
                 body.get("password") or DEFAULT_PASSWORD, int(body.get("port") or 22)))
             if job is None:
                 return self._json({"error": "已有任务在运行，请稍等"}, 409)
@@ -844,6 +1590,16 @@ class Handler(BaseHTTPRequestHandler):
             if job is None:
                 return self._json({"error": "已有任务在运行，请稍等"}, 409)
             return self._json({"job": job})
+        if path == "/api/camera/probe":
+            try:
+                res = camera_probe(
+                    body.get("target") or body.get("ip") or "",
+                    body.get("port"),
+                    body.get("path") or "/",
+                )
+            except Exception as exc:
+                return self._json({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}, 400)
+            return self._json(res)
         if path == "/api/upgrade/prepare":
             try:
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
@@ -859,6 +1615,8 @@ class Handler(BaseHTTPRequestHandler):
                 upgrade_engine.configure(os.path.join(os.path.dirname(WEB_DIR), "upgrade"))
                 pkg = upgrade_engine.prepare_bundled(
                     target_kind=body.get("target_kind") or "bino",
+                    bundle_id=body.get("bundle_id"),
+                    upgrade_mode=body.get("upgrade_mode"),
                 )
             except Exception as exc:
                 return self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 400)
@@ -897,6 +1655,7 @@ class Handler(BaseHTTPRequestHandler):
                         body.get("wrists"),
                         body.get("package_sha256"),
                         target_kind=body.get("target_kind") or "bino",
+                        upgrade_mode=body.get("upgrade_mode") or "head_wrists",
                     )
             except Exception as exc:
                 return self._json({"error": friendly_error(exc)}, 400)

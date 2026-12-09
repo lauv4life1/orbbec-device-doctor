@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实时镜头</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;min-height:170px;display:flex;flex-direction:column;background:#060d0a;color:#e5f2ec;font:14px/1.4 system-ui,sans-serif}
+header,footer{padding:8px 12px;background:#101d17;display:flex;align-items:center;gap:7px 12px;flex-wrap:wrap}
+header strong{margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
+select,button,a{background:#172920;color:#d5e9df;border:1px solid #375244;border-radius:6px;padding:4px 7px;font:inherit;text-decoration:none}
+main{display:flex;align-items:stretch;gap:2px;flex:1;min-height:0}
+figure{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;flex:1;min-width:0;min-height:0;background:#020604;margin:0}
+canvas{display:block;width:100%;height:100%;object-fit:contain}
+figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius:5px;padding:2px 6px;font-size:12px}
+.note{position:absolute;bottom:6px;left:6px;right:6px;text-align:center;color:#ffe9ad;background:#16190bdb;border-radius:4px;font-size:12px;overflow-wrap:anywhere}
+.note:empty{display:none}footer{color:#adccbb;justify-content:space-between;font-size:12px}
+</style></head><body>
+<header><strong id="title">实时镜头</strong><a id="raw">原生页 / 导出</a>
+<select id="view" aria-label="镜头视角"></select>
+<span>腕部稳连优先</span>
+<button id="pause" type="button">暂停</button></header>
+<main id="stage"></main><footer><span id="status" role="status">等待画面</span><span id="stats"></span></footer>
+<script>
+(() => {
+  "use strict";
+  const el = id => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  const host = qs.get("host") || "192.168.50.1";
+  const port = qs.get("port") || "80";
+  const scheme = qs.get("scheme") || "http";
+  el("title").textContent = qs.get("name") || host;
+  el("raw").href = qs.get("raw") || scheme + "://" + host + ":" + port + "/";
+  let cams;
+  try { cams = JSON.parse(qs.get("cams")); } catch (_) {}
+  if (!Array.isArray(cams) || !cams.length) cams = [{id:0,name:"左目"},{id:1,name:"右目"}];
+  const rawPeriod = Number(qs.get("refresh"));
+  const sourcePeriod = rawPeriod > 0 ? Math.max(500, rawPeriod) : 1000;
+  const packed = c => Number(c.C) > 1 && Number(c.W) >= Number(c.C);
+  const views = [];
+  function addView(name, sources) {
+    el("view").add(new Option(name, String(views.length)));
+    views.push(sources);
+  }
+  const left = cams.find(c => /左目|left/i.test(c.name));
+  const right = cams.find(c => /右目|right/i.test(c.name));
+  const pair = left && right && left !== right ? [left,right] : cams.slice(0,2);
+  if (pair.length === 2 && pair.every(c => !packed(c))) addView("双目同屏", pair);
+  for (const cam of cams) {
+    const name = cam.name || ("镜头 " + cam.id);
+    addView(name + (packed(cam) ? " · 双目" : ""), [cam]);
+    if (packed(cam)) {
+      addView(name + " · 左目", [{...cam, eye:0}]);
+      addView(name + " · 右目", [{...cam, eye:1}]);
+    }
+  }
+  let sources, panels, cursor, revision = 0, failures = 0;
+  let timer, controller, nextAt = 0, paused = false, away = false;
+  function layout() {
+    revision++;
+    cursor = 0;
+    failures = 0;
+    sources = views[el("view").selectedIndex];
+    panels = [];
+    el("stage").textContent = "";
+    for (const cam of sources) {
+      const eyes = packed(cam) && cam.eye == null ? [0,1] : [cam.eye];
+      for (const eye of eyes) {
+        const box = document.createElement("figure");
+        const canvas = document.createElement("canvas");
+        const label = document.createElement("figcaption");
+        label.textContent = eye == null ? (cam.name || "镜头 " + cam.id) : ["左目","右目"][eye];
+        const note = document.createElement("span");
+        note.className = "note";
+        note.textContent = "等待首帧";
+        box.append(canvas,label,note);
+        el("stage").append(box);
+        panels.push({cam,eye,canvas,note,drawn:false,needsPaint:true});
+      }
+    }
+    el("status").textContent = paused ? "已暂停" : "等待画面";
+    el("stats").textContent = "";
+  }
+  async function decode(blob) {
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(blob); } catch (_) {}
+    }
+    const url = URL.createObjectURL(blob);
+    try {
+      return await new Promise((resolve,reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+    } finally { URL.revokeObjectURL(url); }
+  }
+  function paint(panel, img) {
+    const {cam,eye,canvas} = panel;
+    const iw = img.width, ih = img.height;
+    let x = 0, width = iw;
+    if (eye != null) {
+      const strip = Math.round(iw * (cam.W - cam.C) / cam.W);
+      const mid = strip + Math.floor((iw - strip) / 2);
+      x = eye === 0 ? strip : mid;
+      width = (eye === 0 ? mid : iw) - x;
+    }
+    const scale = Math.min(1, 1280 / width, 960 / ih,
+      Math.max(1,canvas.clientWidth) * Math.min(devicePixelRatio || 1,2) / width);
+    const w = Math.max(1,Math.round(width * scale)), h = Math.max(1,Math.round(ih * scale));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext("2d",{alpha:false});
+    ctx.setTransform(cam.rot ? -1 : 1,0,0,cam.rot ? -1 : 1,cam.rot ? w : 0,cam.rot ? h : 0);
+    ctx.drawImage(img,x,0,width,ih,0,0,w,h);
+    panel.drawn = true;
+  }
+  const active = () => !document.hidden && !paused && !away;
+  function schedule() {
+    clearTimeout(timer);
+    if (active() && !controller) timer = setTimeout(poll, Math.max(0,nextAt - performance.now()));
+  }
+  async function poll() {
+    if (!active() || controller) return;
+    controller = new AbortController();
+    const signal = controller.signal;
+    const deadline = setTimeout(() => controller.abort(), 9000);
+    const generation = revision;
+    const started = performance.now();
+    const cam = sources[cursor++ % sources.length];
+    const targets = panels.filter(p => p.cam === cam);
+    const interval = Math.max(1000, sourcePeriod / sources.length);
+    let delay = interval;
+    const valid = () => active() && generation === revision && !signal.aborted;
+    try {
+      const params = new URLSearchParams({host,port,scheme,cam:cam.id,mode:"safe",_t:Date.now()});
+      const resp = await fetch("/api/camera/frame?" + params,{cache:"no-store",signal});
+      const header = name => resp.headers.get("X-Cam-" + name);
+      if (!(resp.headers.get("Content-Type") || "").toLowerCase().includes("image/jpeg")) {
+        const info = await resp.json();
+        delay = Math.max(delay, Number(info.cooldown_ms) || 0);
+        if (info.recording === false) delay = Math.max(delay,3000);
+        throw new Error(info.reason || info.error || "等待设备画面");
+      }
+      const blob = await resp.blob();
+      const remaining = Math.max(0, Math.max(interval, blob.size * 8 / 1500) - (performance.now() - started));
+      delay = Math.max(100, remaining, Number(header("Cooldown-Ms")) || 0);
+      if (!valid()) return;
+      if (header("Unique") !== "0" || targets.some(p => p.needsPaint)) {
+        const img = await decode(blob);
+        try {
+          if (!valid()) return;
+          for (const p of targets) paint(p,img);
+        } finally { if (img.close) img.close(); }
+      }
+      failures = 0;
+      for (const p of targets) { p.note.textContent = ""; p.needsPaint = false; }
+      el("status").textContent = header("Congestion") === "1" ? "连接较慢，已降低刷新频率" :
+        (sources.length > 1 ? "双目依次更新" : "画面已连接");
+      el("stats").textContent = Math.round(blob.size / 1024) + " KB · 拉取 " + (header("Rtt-Ms") || "–") + " ms";
+    } catch (err) {
+      if (!active() || generation !== revision) return;
+      targets.forEach(p => { p.needsPaint = true; });
+      failures++;
+      delay = Math.max(delay, Math.min(8000,1000 * 2 ** Math.min(failures - 1,3)));
+      for (const p of targets) p.note.textContent = (p.drawn ? "保留上一帧 · " : "") + (signal.aborted ? "请求超时" : err.message || "读取失败");
+      el("status").textContent = "等待重试";
+      el("stats").textContent = "";
+    } finally {
+      clearTimeout(deadline);
+      nextAt = performance.now() + delay;
+      controller = null;
+      schedule();
+    }
+  }
+  function suspend() {
+    revision++;
+    clearTimeout(timer);
+    if (controller) controller.abort();
+    for (const p of panels) {
+      p.needsPaint = true;
+      if (p.drawn) p.note.textContent = "上次画面";
+    }
+  }
+  el("view").onchange = () => { layout(); schedule(); };
+  el("pause").onclick = () => {
+    paused = !paused;
+    el("pause").textContent = paused ? "继续" : "暂停";
+    if (paused) { suspend(); el("status").textContent = "已暂停"; }
+    else { el("status").textContent = "等待更新"; schedule(); }
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); else schedule(); });
+  window.addEventListener("pagehide", () => { away = true; suspend(); });
+  window.addEventListener("pageshow", () => { away = false; schedule(); });
+  layout(); schedule();
+})();
+</script></body></html>

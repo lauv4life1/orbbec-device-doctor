@@ -376,10 +376,11 @@ def collect(c, on_log=None):
                   "1|2) ID=/customer/cyber-wrist/device_id.json;; *) ID=;; esac; "
                   "[ -n \"$ID\" ] && sh '%s/current/scripts/provision_identity.sh' --verify "
                   "--file \"$ID\" 2>&1 || echo 'identity file not resolved'") % D,
-        "IDJSON": ("for f in /customer/cyber-cap/device_id.json /customer/cyber-wrist/device_id.json; "
+        "IDJSON": ("for f in /etc/cyber-cap/device_id.json /customer/cyber-cap/device_id.json "
+                   "/etc/cyber-wrist/device_id.json /customer/cyber-wrist/device_id.json; "
                    "do [ -f \"$f\" ] && { echo \"idfile: $f\"; head -c 1500 \"$f\"; echo; break; }; done; "
-                   "echo ---; ls -l /customer/cyber-cap/device_id.json "
-                   "/customer/cyber-wrist/device_id.json 2>&1"),
+                   "echo ---; ls -l /etc/cyber-cap/device_id.json /customer/cyber-cap/device_id.json "
+                   "/etc/cyber-wrist/device_id.json /customer/cyber-wrist/device_id.json 2>&1"),
         "VERSION": ("echo current: $(readlink '%s/current' 2>/dev/null); "
                     "grep -m1 '\"version\"' '%s/current/manifest.json' 2>/dev/null; "
                     "echo install_failures: $([ -s '%s/state/install_failures' ] && echo present || echo absent); "
