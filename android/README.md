@@ -1,6 +1,6 @@
-# Android 主交付工程（2.5）
+# Android 主交付工程（2.9）
 
-包名 `com.orbbeccap.doctor`，`versionCode 15 / versionName 2.5`，minSdk 29 / targetSdk 34。
+包名 `com.orbbeccap.doctor`，`versionCode 19 / versionName 2.9`（Gradle 基线仍为 15 / 2.5，2.7 起由 `tools/v27/` 增量打包改号），minSdk 29 / targetSdk 34。
 
 技术栈：Android WebView + Chaquopy(Python 3.13) + 本地 HTTP 服务(127.0.0.1:8765) + JSch(SSH)。
 
@@ -97,11 +97,35 @@ apksigner sign --ks <keystore> --out build/doctor-2.5.apk build/doctor-2.5-unsig
 
 ⚠️ 这条路不包含 python / java 的改动。2.5 之前 2.4 已把 python 侧改完（经 `.pyc` 与仓库源码逐字节核对一致），所以只换 web 是安全的；以后若动了 python，必须走 Gradle 全量构建。
 
+## 第四条路径：`tools/v27/`（2.7 ~ 2.9 就是这样出的）
+
+2.7 起不走 Gradle 全量构建，而是在 **2.5 交付包** 上做「注入 DEX 补丁 + 换 web/python 资源 + 改 manifest 版本号」的增量打包。原因是 Gradle 全量构建一步要用 Chaquopy 装 pip 依赖，离线环境下会被本机安全钩子拦掉，跑一次十几分钟还不稳定。
+
+```powershell
+# 产出 build/doctor-2.9-unsigned.apk 与 build/doctor-2.9-arm64-unsigned.apk，并签名
+powershell -ExecutionPolicy Bypass -File tools/v27/repack_v27.ps1
+```
+
+链路拆开看：
+
+| 文件 | 作用 |
+| :--- | :--- |
+| `DoctorV27Native.java` | 原生能力：返回键拦截、报告原子保存（`MediaStore` + `IS_PENDING`）、系统分享、导入包缓存清理、WebView 权限来源校验、PNG 抓拍落盘 |
+| `DoctorV27Patch.java` | dexlib2 字节码补丁器，把上述能力注入 2.5 的 `v27.dex`（内置目标方法签名与寄存器不变量断言） |
+| `build_v27.py` | 组包：换 `assets/web/` 与 `python/*.pyc`、删 `assets/upgrade/` 死目录、可选去 `x86_64` 出 arm64 精简版、改 manifest 版本号、签发 |
+| `repack_v27.ps1` | 一键串起上面全部步骤，同时产出通用版与 arm64 精简版 |
+| `verify_v27_e2e.py` | 实包端到端验证：APK 结构、Chaquopy SHA-1、DEX 符号、启服 + SSRF/PIN 429/路径隔离/抓拍、部署包依赖 |
+| `test_doctor_v27.py` | `doctor_v27.py` 的单元测试（六目/腕表体检与报告渲染、电量预检、安全拦截） |
+
+构建防呆：`build_v27.py` 会校验编译出的 `.pyc` magic 与原 `app.imy` 完全一致，自动更新 `assets/chaquopy/build.json` 的 SHA-1，并保持 `.so` 16KB 对齐与 zip `flag_bits` 干净。
+
+⚠️ 这条路的代价是**仓库里的 `build.gradle` 版本号不等于交付版本号**（停在 15 / 2.5）。`assembleRelease` 只能得到 2.5 基线、不带 v27 扩展；要出 2.7+ 必须走上面的 `repack_v27.ps1`。
+
 ## 与其它形态的关系
 
 | 形态 | 目录 | 状态 |
 | --- | --- | --- |
-| Android APK | `android/`（本目录） | **主交付**，2.5 |
+| Android APK | `android/`（本目录） | **主交付**，2.9 |
 | 桌面 Tkinter 版 | `源码/` | 停在 v1.0，无升级功能，仅历史留存 |
 | 局域网 Web 版 | `手机版/设备医生-手机版/` | 与 APK 同源 `doctor_core.py`，可独立跑 |
 | 早期只读单文件版 | `旧版-只读体检/` | 仅体检，无修复 |

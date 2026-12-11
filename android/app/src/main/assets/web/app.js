@@ -10,11 +10,24 @@
     restart_capd: "重启音频采集进程",
     stop_observiced: "停用 observ 服务",
     time_sync: "联网校时",
+    phone_time_sync: "用手机时间离线校时",
     clean_logs: "清理 7 天前日志",
     reboot: "重启设备",
+    six_restart_services: "重启六目核心服务",
+    six_udev_reload: "重载相机 udev 规则",
+    six_mount_data: "尝试挂载 /data 存储卡",
+    six_clean_logs: "清理旧日志与缓存",
+    cw_restart: "保网重启腕表服务",
+    cw_clear_busy: "清理残留占锁标记",
+    bino_wrist_start: "双目腕部下发测试录制",
+    bino_wrist_stop: "双目腕部停止测试录制",
   };
-  const DEFAULTS = ["mute_off", "play_cmd_reset", "sd_mount"];
-  const EXTRAS = ["restart_capd", "time_sync", "clean_logs", "reboot"];
+  const DEFAULTS = ["mute_off", "play_cmd_reset", "sd_mount", "phone_time_sync", "six_udev_reload", "six_mount_data", "cw_clear_busy"];
+  const EXTRAS_BY_FAMILY = {
+    orbbec: ["phone_time_sync", "restart_capd", "time_sync", "clean_logs", "reboot"],
+    cybercap2: ["phone_time_sync", "six_restart_services", "six_udev_reload", "six_clean_logs", "reboot"],
+    cyberwrist: ["phone_time_sync", "cw_restart", "cw_clear_busy", "reboot"],
+  };
 
   const KIND_META = {
     bino: {
@@ -76,6 +89,9 @@
       lastProbe: null,
       probing: false,
       scanning: false,
+      section: "head",    // "head" | "wrist"
+      wristKind: "bino",  // "bino" | "six"
+      probeSeq: 0,
     },
   };
 
@@ -122,9 +138,12 @@
     el.querySelector("span").textContent = text;
   }
 
+  let pollAborted = false;
   function setBusy(on, title, overlay = true) {
     S.busy = on;
+    if (!on) pollAborted = false;
     $("#progress").classList.toggle("hidden", !on || !overlay);
+    if ($("#pCancelBtn")) $("#pCancelBtn").classList.add("hidden");
     if (title) $("#pTitle").textContent = title;
     if (!on) $("#pLog").textContent = "";
     $("#connectBtn").disabled = on;
@@ -151,7 +170,7 @@
   function devNoPill(name) {
     const n = String(name || "").trim();
     if (!n) return `<span class="devno-pill empty">-</span>`;
-    const isUnassigned = /^(OC|CC)0+$/i.test(n);
+    const isUnassigned = /^(OC|CC|CW[LR]|OW[LR])0+$/i.test(n);
     return `<span class="devno-pill${isUnassigned ? " warn" : ""}">${esc(n)}</span>`;
   }
 
@@ -291,17 +310,47 @@
   }
 
   function renderDevData(d) {
-    const rows = [
-      ["当前编号", d.id_name || "-"], ["序列号", d.serial], ["版本", d.version], ["角色", d.role_name],
-      ["系统时间", d.now], ["运行时长", d.uptime], ["SD 卡", d.sd_mounted ? "已挂载" : "未挂载"],
-      ["ego_capd", d.capd ? "运行中" : "未运行"], ["功放补丁", d.ampfix ? "已加载" : "未加载"],
-      ["静音标记", d.mute ? "存在" : "无"], ["play_command", d.play_cmd || "空（正确）"],
-      ["提示音数量", d.sound_count], ["输出目录", d.out_dir],
-      ["时钟同步", d.sync || "未知"], ["头戴 PPS", d.sync_head || "未知"],
-      ["/customer 余量", d.cust_free_mb == null ? "未知" : d.cust_free_mb + " MB"],
-      ["负载", d.load], ["设备身份", d.identity],
-      ["device_id", d.id_uuid || "空"],
-    ];
+    const fam = d.family || "orbbec";
+    const tempStr = d.temp_c == null ? "—" : `${d.temp_c} °C`;
+    const batStr = d.battery_pct == null ? "—" : `${d.battery_pct}%${d.battery_status ? " (" + d.battery_status + ")" : ""}`;
+    const wifiStr = d.wifi_rssi == null ? "—" : `${d.wifi_rssi} dBm`;
+    let rows;
+    if (fam === "cybercap2") {
+      rows = [
+        ["当前编号", d.id_name || "-"], ["序列号", d.serial], ["版本", d.version], ["设备角色", d.role_name],
+        ["系统时间", d.now], ["运行时长", d.uptime], ["核心服务", d.services_summary || "—"],
+        ["三路相机", d.cameras_summary || "—"], ["YOLO 模型", d.yolo_status || "—"],
+        ["数据卡 /data", d.sd_mounted ? "已挂载" : "未挂载"],
+        ["可用空间", d.cust_free_mb == null ? "未知" : d.cust_free_mb + " MB"],
+        ["根分区余量", d.root_free_mb == null ? "未知" : d.root_free_mb + " MB"],
+        ["时钟同步", d.sync || "未知"], ["SoC 温度", tempStr],
+        ["电池电量", batStr], ["Wi-Fi 信号", wifiStr],
+        ["NPU 频率", d.npu_mhz == null ? "—" : `${d.npu_mhz} MHz`],
+        ["负载", d.load], ["设备身份", d.identity], ["device_id", d.id_uuid || "空"],
+      ];
+    } else if (fam === "cyberwrist") {
+      rows = [
+        ["当前编号", d.id_name || "-"], ["序列号", d.serial], ["版本", d.version], ["设备角色", d.role_name],
+        ["系统时间", d.now], ["运行时长", d.uptime], ["腕表服务", d.services_summary || "—"],
+        ["帧同步驱动", d.sync || "未知"], ["YOLO 模型", d.yolo_status || "—"],
+        ["存储状态", d.sd_mounted ? "已挂载" : "未挂载"],
+        ["可用空间", d.cust_free_mb == null ? "未知" : d.cust_free_mb + " MB"],
+        ["SoC 温度", tempStr], ["电池电量", batStr], ["Wi-Fi 信号", wifiStr],
+        ["负载", d.load], ["设备身份", d.identity], ["device_id", d.id_uuid || "空"],
+      ];
+    } else {
+      rows = [
+        ["当前编号", d.id_name || "-"], ["序列号", d.serial], ["版本", d.version], ["角色", d.role_name],
+        ["系统时间", d.now], ["运行时长", d.uptime], ["SD 卡", d.sd_mounted ? "已挂载" : "未挂载"],
+        ["ego_capd", d.capd ? "运行中" : "未运行"], ["功放补丁", d.ampfix ? "已加载" : "未加载"],
+        ["静音标记", d.mute ? "存在" : "无"], ["play_command", d.play_cmd || "空（正确）"],
+        ["提示音数量", d.sound_count], ["输出目录", d.out_dir],
+        ["时钟同步", d.sync || "未知"], ["头戴 PPS", d.sync_head || "未知"],
+        ["/customer 余量", d.cust_free_mb == null ? "未知" : d.cust_free_mb + " MB"],
+        ["SoC 温度", tempStr], ["电池电量", batStr], ["Wi-Fi 信号", wifiStr],
+        ["负载", d.load], ["设备身份", d.identity], ["device_id", d.id_uuid || "空"],
+      ];
+    }
     $("#devData").innerHTML = rows.map(([k, v]) =>
       `<div><span>${esc(k)}</span><b>${esc(v == null ? "—" : v)}</b></div>`).join("");
   }
@@ -358,6 +407,10 @@
     $("#vSync").textContent = (d.verdict || {}).sync || "—";
     renderFindings(d.findings || []);
     renderDevData(dev);
+    if ($("#selfcheckRow")) {
+      $("#selfcheckRow").classList.toggle("hidden", !dev.has_postdeploy);
+    }
+    upgRenderFirmware();
     if (S.tab === "doctor") window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -371,11 +424,28 @@
   }
 
   async function pollJob(kind) {
-    while (true) {
+    pollAborted = false;
+    let failCount = 0;
+    const cancelBtn = $("#pCancelBtn");
+    while (!pollAborted) {
       await sleep(800);
+      if (pollAborted) break;
       let j;
-      try { j = await get("/api/job"); }
-      catch (_) { continue; }
+      try {
+        j = await get("/api/job");
+        failCount = 0;
+        if (cancelBtn) cancelBtn.classList.add("hidden");
+      } catch (_) {
+        failCount += 1;
+        if (cancelBtn && failCount >= 2) cancelBtn.classList.remove("hidden");
+        if (failCount >= 6) {
+          setBusy(false);
+          if (kind !== "inventory") setConn("err", "后台断连");
+          toast("与本地后台连接中断，请检查网络后重试");
+          return null;
+        }
+        continue;
+      }
       showLog(j.log);
       if (j.state === "error") {
         setBusy(false);
@@ -390,6 +460,9 @@
         return j;
       }
     }
+    setBusy(false);
+    toast("已停止等待");
+    return null;
   }
 
   async function doConnect(ip) {
@@ -579,11 +652,13 @@
       $("#upgModeOnlySub").textContent = `内置 v${sv} · 仅升级六目头戴`;
     }
     if ($("#upgModeNote")) {
+      const sv = u.bundled?.six?.version || "2.6.99";
+      const wv = u.bundled?.six?.wrist_version || "1.8.92";
       const external = pkg && pkg.source && pkg.source !== "bundled";
       if (external) {
         $("#upgModeNote").textContent = `当前使用自定义包 v${pkg.version}（下方可切回内置）`;
       } else {
-        $("#upgModeNote").textContent = u.mode === "head_only" ? "六目单头戴内置 v2.6.99" : "六目头戴 v2.6.99 + 腕部 v1.8.92";
+        $("#upgModeNote").textContent = u.mode === "head_only" ? `六目单头戴内置 v${sv}` : `六目头戴 v${sv} + 腕部 v${wv}`;
       }
     }
   }
@@ -715,12 +790,14 @@
     if ($("#homeSixVer")) $("#homeSixVer").textContent = sv ? `内置 v${sv}` : "CyberCap2";
     if ($("#homeYoloVer")) $("#homeYoloVer").textContent = yShort ? `内置 ${yShort}` : "RKNN 模型";
 
-    const qVer = S.upg.pkgs.bino?.version || bv;
+    const diagFam = S.diag?.device?.family || "";
+    const qKind = (diagFam === "cybercap2" || diagFam === "cyberwrist") ? "six" : "bino";
+    const qVer = S.upg.pkgs[qKind]?.version || (qKind === "six" ? sv : bv);
     $("#homeFirmware").textContent = (bv || sv)
       ? `双目 ${bv ? "v" + bv : "-"} · 六目 ${sv ? "v" + sv : "-"} · YOLO ${yv || "-"}`
       : "支持双目固件、六目固件与 YOLO 模型安装";
     $("#upgQuickPkg").hidden = !qVer;
-    $("#upgQuickPkg").textContent = qVer ? `v${qVer}` : "";
+    $("#upgQuickPkg").textContent = qVer ? `${qKind === "six" ? "六目 " : "双目 "}v${qVer}` : "";
   }
 
   function upgVersions(devices, warning = "", target = "", kind = S.upg.kind) {
@@ -812,7 +889,7 @@
     const connected = S.diag?.host;
     setUpgKind(kind);
     setTab("upg");
-    if (connected && kind === "bino") upgOneClick(connected);
+    if (connected && (kind === "bino" || kind === "six")) upgOneClick(connected);
   }
 
   async function upgLoadBundledInfo() {
@@ -928,6 +1005,9 @@
     if (isYolo) {
       rows.push(["设备目标路径", "/var/lib/cyber-cap/ml_models/hand_yolo.rknn"]);
     }
+    if (dev.battery_pct != null) {
+      rows.push(["设备当前电量", `${dev.battery_pct}%${dev.battery_status ? " (" + dev.battery_status + ")" : ""}`]);
+    }
 
     let note = "升级和复核期间请保持供电，手机留在设备网络。";
     let legacyHint = "";
@@ -960,6 +1040,7 @@
       rows.map(([k, v]) => `<div class="lanrow"><span>${esc(k)}</span><b class="mono">${esc(v)}</b></div>`).join("") +
       upgVersions(visibleDevices, isHeadOnly ? "" : dev.version_warning, isYolo ? "" : pkg.version, kind) +
       (dev.family_mismatch ? `<div class="mismatch-note">${esc(dev.family_mismatch)}</div>` : "") +
+      (dev.battery_warning ? `<div class="mismatch-note">${esc(dev.battery_warning)}</div>` : "") +
       (legacyHint ? `<div class="same-ver-note">${esc(legacyHint)}</div>` : "") +
       (sameVer ? `<div class="same-ver-note">${isYolo ? "设备当前已安装相同 SHA-256 的 YOLO 模型，继续将跳过重复传输并复核。" : `已有设备运行 v${esc(pkg.version)}，继续会覆盖重装同版本。`}</div>` : "") +
       `<p class="muted version-note">${esc(note)}</p>`;
@@ -1081,10 +1162,28 @@
   }
 
   async function upgPoll(fromStart, password) {
+    let failCount = 0;
     while (S.upg.running) {
       await sleep(900);
       let st;
-      try { st = await get("/api/upgrade/state"); } catch (_) { continue; }
+      try {
+        st = await get("/api/upgrade/state");
+        failCount = 0;
+      } catch (_) {
+        failCount += 1;
+        if (failCount >= 8) {
+          S.upg.running = false;
+          S.upg.lastOutcome = "failed";
+          stopUpgTimer();
+          if (window.AndroidDoctor && AndroidDoctor.keepAwake) AndroidDoctor.keepAwake(false);
+          setBusy(false);
+          $("#upgRunState").textContent = "与后台连接中断";
+          $("#upgPhase").textContent = "请检查手机或局域网连接后点此重试或刷新页面复核结果";
+          toast("升级进度轮询断连，请重新打开查看结果");
+          return;
+        }
+        continue;
+      }
       if (st.state === "running") {
         renderUpgProgress(st);
         $("#upgLog").textContent = (st.log || []).slice(-80).join("\n");
@@ -1235,24 +1334,45 @@
     }
   }
 
-  async function exportInvReport() {
+  async function exportInvReport(share = false) {
     let r;
     try { r = await get("/api/inventory/report"); }
     catch (_) { toast("导出失败"); return; }
     if (r.error) { toast(r.error); return; }
+    const fname = r.filename || "身份核验.html";
+    if (share && window.AndroidDoctor && window.AndroidDoctor.shareHtml) {
+      window.AndroidDoctor.shareHtml(fname, r.html);
+      return;
+    }
     if (window.AndroidDoctor && window.AndroidDoctor.saveHtml) {
-      window.AndroidDoctor.saveHtml(r.filename || "身份核验.html", r.html);
-      toast("核验报告已保存到手机“下载”");
+      window.AndroidDoctor.saveHtml(fname, r.html);
       return;
     }
     const blob = new Blob([r.html], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = r.filename || "身份核验.html";
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     toast("核验报告已开始下载");
+  }
+
+  async function copyInvCsv() {
+    const items = (S.inv && S.inv.items) || [];
+    if (!items.length) { toast("暂无可复制的设备清单"); return; }
+    const header = ["设备IP", "连接路径", "类型", "当前编号", "当前版本", "机身序列号", "状态"];
+    const escCsv = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const rows = [header.join(","), ...items.map((it) => [
+      it.host || "-", it.via || "直连", it.kind_name || "设备", it.name || "-",
+      it.version || "-", it.serial || "-", it.ok ? "通过" : "异常",
+    ].map(escCsv).join(","))];
+    try {
+      await navigator.clipboard.writeText(rows.join("\n"));
+      toast(`已复制 ${items.length} 台设备 CSV 表格`);
+    } catch (_) {
+      toast("当前环境不支持剪贴板，请使用导出报告");
+    }
   }
 
   function camRecentList() {
@@ -1285,6 +1405,76 @@
     if ($("#camInlineFull")) $("#camInlineFull").textContent = on ? "退出全屏" : "全屏";
   }
 
+  async function copyHotspotPassword(pw = "cyber6688") {
+    let copied = false;
+    try {
+      if (window.AndroidDoctor && AndroidDoctor.copyText) {
+        AndroidDoctor.copyText(pw);
+        copied = true;
+      }
+    } catch (_) {}
+    if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(pw);
+        copied = true;
+      } catch (_) {}
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = pw;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand("copy");
+        ta.remove();
+      } catch (_) {}
+    }
+    toast(copied ? `已复制默认热点密码 ${pw}` : `默认热点密码：${pw}（请手动复制）`);
+  }
+
+  function openSystemWifiSettings() {
+    if (window.AndroidDoctor && AndroidDoctor.openWifiSettings) {
+      AndroidDoctor.openWifiSettings();
+      return;
+    }
+    toast("请下拉状态栏或打开手机「设置 → Wi-Fi」连接设备热点");
+  }
+
+  function setCamSection(sec) {
+    const next = sec === "wrist" ? "wrist" : "head";
+    S.cam.probeSeq += 1;
+    S.cam.section = next;
+    _setCamProbeBusy(false);
+    document.querySelectorAll("[data-cam-section]").forEach((btn) => {
+      const on = btn.dataset.camSection === next;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if ($("#camHeadPanel")) $("#camHeadPanel").classList.toggle("hidden", next !== "head");
+    if ($("#camWristPanel")) $("#camWristPanel").classList.toggle("hidden", next !== "wrist");
+    camCloseInline();
+    if ($("#camProbeCard")) $("#camProbeCard").classList.add("hidden");
+    camRefreshContext(false);
+  }
+
+  function setWristKind(kind) {
+    const next = kind === "six" ? "six" : "bino";
+    S.cam.probeSeq += 1;
+    S.cam.wristKind = next;
+    _setCamProbeBusy(false);
+    document.querySelectorAll("[data-wrist-kind]").forEach((btn) => {
+      const on = btn.dataset.wristKind === next;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if ($("#wristBinoCard")) $("#wristBinoCard").classList.toggle("hidden", next !== "bino");
+    if ($("#wristSixCard")) $("#wristSixCard").classList.toggle("hidden", next !== "six");
+    camCloseInline();
+    if ($("#camProbeCard")) $("#camProbeCard").classList.add("hidden");
+  }
+
   async function camRefreshContext(autoFill = true) {
     if (S.demo) return;
     try {
@@ -1292,7 +1482,8 @@
       S.cam.ctx = ctx;
       const pill = $("#camNetBadge");
       if (pill) {
-        pill.textContent = ctx.net_mode === "ap" ? "头戴热点" : (ctx.net_mode === "lan" ? "局域网" : "未连网");
+        const modeMap = { ap: "头戴热点", wrist_ap: "腕部热点", lan: "局域网", none: "未连网" };
+        pill.textContent = modeMap[ctx.net_mode] || "已识别";
         pill.className = "status-pill " + (ctx.net_mode === "none" ? "bad" : "ok");
       }
       if ($("#camNetLabel")) $("#camNetLabel").textContent = ctx.net_label || "已识别网络";
@@ -1302,7 +1493,7 @@
       const activeChip = $("#camActiveChip");
       if (activeChip) {
         if (activeIp) {
-          const nm = (S.diag && S.diag.id_name) || ctx.active_name || "";
+          const nm = (S.diag && S.diag.device && S.diag.device.id_name) || ctx.active_name || "";
           activeChip.textContent = `当前头戴 ${nm ? nm + " · " : ""}${activeIp}`;
           activeChip.dataset.camTarget = activeIp;
           activeChip.classList.remove("hidden");
@@ -1315,12 +1506,31 @@
         const pick = activeIp || ctx.suggested_ip || localStorage.getItem("orbdoc_cam_ip") || "";
         if (pick) $("#camTarget").value = pick;
       }
+      if ($("#wristBinoPw") && !$("#wristBinoPw").value) {
+        $("#wristBinoPw").value = S.pw || S.invPw || "";
+      }
     } catch (_) {
       if ($("#camNetLabel")) $("#camNetLabel").textContent = "网络信息读取失败";
     }
   }
 
   function camBuildViewerUrl(res) {
+    const isWrist = res && (res.scene === "bino_wrist" || res.scene === "six_wrist");
+    if (isWrist && (res.stream_kind === "cybercap_preview" || res.stream_kind === "mjpeg" || res.stream_kind === "image")) {
+      const firstCam = Array.isArray(res.cameras) && res.cameras.length ? (res.cameras[0].id ?? 0) : 0;
+      const params = new URLSearchParams({
+        host: res.host || "192.168.60.1",
+        port: String(res.port || 80),
+        scheme: res.scheme || "http",
+        scene: res.scene,
+        stream_kind: res.stream_kind || "cybercap_preview",
+        name: res.device_name || "",
+        raw: res.url || "",
+        cam: String(firstCam),
+        refresh: String(res.raw_refresh_ms || 450),
+      });
+      return `${location.origin}/wrist_player.html?${params.toString()}`;
+    }
     if (res && res.stream_kind === "cybercap_preview") {
       const params = new URLSearchParams({
         host: res.host || "",
@@ -1352,7 +1562,9 @@
     camCloseInline();
     const url = res.url;
     const viewUrl = camBuildViewerUrl(res);
-    const title = `实时镜头 · ${res.device_name ? res.device_name + " (" + res.host + ")" : res.host}`;
+    const roleTitle = res.scene === "six_wrist" ? "六目腕部预览"
+      : (res.scene === "bino_wrist" ? "双目腕部预览" : "实时镜头");
+    const title = `${roleTitle} · ${res.device_name ? res.device_name + " (" + res.host + ")" : res.host}`;
     if (res.stream_kind !== "rtsp" && window.AndroidDoctor && AndroidDoctor.openCameraPreview) {
       AndroidDoctor.openCameraPreview(viewUrl, title);
       return;
@@ -1370,7 +1582,8 @@
     frame.src = "about:blank";
     img.removeAttribute("src");
 
-    if (res.stream_kind === "mjpeg" || res.stream_kind === "image") {
+    const isWristPlayer = viewUrl.includes("/wrist_player.html");
+    if (!isWristPlayer && (res.stream_kind === "mjpeg" || res.stream_kind === "image")) {
       const sep = url.includes("?") ? "&" : "?";
       img.src = `${url}${sep}_ts=${Date.now()}`;
       img.classList.remove("hidden");
@@ -1383,82 +1596,185 @@
     }
   }
 
-  async function camRunProbe(autoOpen = true) {
-    if (S.cam.probing) return;
-    const target = ($("#camTarget").value || "").trim();
-    const port = ($("#camPort").value || "").trim();
-    const path = ($("#camPath").value || "/").trim() || "/";
-    if (!target) {
-      toast("请先输入头戴 IP 或点击「扫描头戴设备」");
-      return;
+  function _setCamProbeBusy(on) {
+    S.cam.probing = on;
+    for (const id of ["camOpenBtn", "camProbeOnlyBtn", "wristBinoStartBtn", "wristBinoProbeBtn", "wristBinoStopBtn", "wristSixOpenBtn", "wristSixProbeOnlyBtn"]) {
+      const el = $("#" + id);
+      if (el) el.disabled = on;
+    }
+    if ($("#camOpenBtn")) $("#camOpenBtn").textContent = on ? "正在探测镜头服务…" : "检测并打开实时镜头";
+    if ($("#wristSixOpenBtn")) $("#wristSixOpenBtn").textContent = on ? "正在探测 192.168.60.1…" : "立即连接预览 (192.168.60.1)";
+  }
+
+  async function camRunProbeCore({ target, port = "", path = "/", scene = "head", autoOpen = true }) {
+    if (S.cam.probing) return null;
+    const cleanTarget = String(target || "").trim();
+    if (!cleanTarget) {
+      toast(scene === "head" ? "请先输入头戴 IP 或点击「扫描头戴设备」" : "请先填写目标腕部 IP（默认 192.168.60.1）");
+      return null;
     }
 
     camCloseInline();
-    S.cam.probing = true;
-    const openBtn = $("#camOpenBtn");
-    const probeBtn = $("#camProbeOnlyBtn");
-    openBtn.disabled = true;
-    probeBtn.disabled = true;
-    openBtn.textContent = "正在探测镜头服务…";
+    const seq = ++S.cam.probeSeq;
+    _setCamProbeBusy(true);
 
     const card = $("#camProbeCard");
     card.classList.remove("hidden");
+    const sceneLabel = scene === "six_wrist" ? "六目腕部直连探活 (192.168.60.1)"
+      : (scene === "bino_wrist" ? "双目腕部推流探活" : "头戴连通性与流服务校验");
+    $("#camProbeTitle").textContent = sceneLabel;
     $("#camProbePill").textContent = "探测中";
     $("#camProbePill").className = "status-pill";
-    $("#camProbeMsg").textContent = `正在检测 ${target} 的连通性与视频流服务…`;
+    $("#camProbeMsg").textContent = `正在检测 ${cleanTarget} 的网络连通性与视频流服务…`;
     $("#camProbeMeta").textContent = "";
     $("#camProbeHint").classList.add("hidden");
     $("#camProbeActions").classList.add("hidden");
 
     let r;
     try {
-      r = await post("/api/camera/probe", { target, port: port || undefined, path });
+      r = await post("/api/camera/probe", {
+        target: cleanTarget,
+        port: port || undefined,
+        path: path || "/",
+        scene,
+      });
     } catch (_) {
       r = { ok: false, error: "后台接口不可用", hint: "请稍后重试或重新打开设备医生服务。" };
     }
-    S.cam.probing = false;
-    openBtn.disabled = false;
-    probeBtn.disabled = false;
-    openBtn.textContent = "检测并打开实时镜头";
+    if (seq !== S.cam.probeSeq || S.tab !== "cam") return null;
+    _setCamProbeBusy(false);
 
     if (r && r.context) {
       S.cam.ctx = r.context;
+      const pill = $("#camNetBadge");
+      if (pill) {
+        const modeMap = { ap: "头戴热点", wrist_ap: "腕部热点", lan: "局域网", none: "未连网" };
+        pill.textContent = modeMap[r.context.net_mode] || "已识别";
+        pill.className = "status-pill " + (r.context.net_mode === "none" ? "bad" : "ok");
+      }
+      if ($("#camNetLabel")) $("#camNetLabel").textContent = r.context.net_label || "已识别网络";
+      if ($("#camNetDesc")) $("#camNetDesc").textContent = r.context.net_desc || "";
     }
 
     if (r && r.ok) {
+      r.scene = scene;
       S.cam.lastProbe = r;
-      camSaveRecent(r.host);
-      $("#camProbePill").textContent = "已连通";
-      $("#camProbePill").className = "status-pill ok";
-      $("#camProbeMsg").textContent = r.message || `已连通 ${r.url}`;
+      if (scene === "head") camSaveRecent(r.host);
+      const isBlocked = !!r.recording_blocked;
+      $("#camProbePill").textContent = isBlocked ? "未录制" : "已连通";
+      $("#camProbePill").className = "status-pill " + (isBlocked ? "warn" : "ok");
+      $("#camProbeMsg").textContent = isBlocked
+        ? "请确认已成功下发录制任务，设备处于录制推流状态"
+        : (r.message || `已连通 ${r.url}`);
       $("#camProbeMeta").textContent = `${r.url} · HTTP ${r.status_code}${r.content_type ? " · " + r.content_type : ""}`;
+
+      let hintTxt = r.hint || "";
       if (r.stream_kind === "rtsp") {
-        $("#camProbeHint").textContent = "提示：RTSP 流需调用外部播放器打开，可点击下方「外部浏览器打开」。";
-        $("#camProbeHint").classList.remove("hidden");
-      } else if (r.stream_kind === "cybercap_preview") {
-        $("#camProbeHint").textContent = r.recording === false
-          ? "设备尚未录制。开始录制后，左右目会在同一屏显示。"
-          : "默认双目同屏。手机依次取帧，连接较慢时会降低刷新频率。";
+        hintTxt = "提示：RTSP 流需调用外部播放器打开，可点击下方「外部浏览器打开」。";
+      } else if (!hintTxt && r.stream_kind === "cybercap_preview") {
+        hintTxt = r.recording === false
+          ? "设备尚未录制。开始录制后，画面将自动刷新显示。"
+          : "已连通实时预览服务，手机端采用稳连自适应取帧策略。";
+      }
+      if (hintTxt) {
+        $("#camProbeHint").textContent = hintTxt;
         $("#camProbeHint").classList.remove("hidden");
       } else {
         $("#camProbeHint").classList.add("hidden");
       }
       $("#camProbeActions").classList.remove("hidden");
-      if (autoOpen) camOpenUrl(r);
-      return;
+      if (autoOpen && !isBlocked) {
+        camOpenUrl(r);
+      } else if (isBlocked) {
+        toast("请确认已成功下发录制任务，设备处于录制推流状态");
+      }
+      return r;
     }
 
     S.cam.lastProbe = null;
     if ($("#camInlineCard")) $("#camInlineCard").classList.add("hidden");
     $("#camProbePill").textContent = "不可达";
     $("#camProbePill").className = "status-pill bad";
-    $("#camProbeMsg").textContent = (r && r.error) || "无法访问头戴镜头服务";
+    $("#camProbeMsg").textContent = (r && r.error) || "无法访问设备镜头服务";
     $("#camProbeMeta").textContent = (r && r.url) ? `检测地址：${r.url}` : "";
     if (r && r.hint) {
       $("#camProbeHint").textContent = r.hint;
       $("#camProbeHint").classList.remove("hidden");
     }
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     toast((r && r.error) || "镜头服务不可达");
+    return r;
+  }
+
+  async function camRunProbe(autoOpen = true) {
+    const target = ($("#camTarget").value || "").trim();
+    const port = ($("#camPort").value || "").trim();
+    const path = ($("#camPath").value || "/").trim() || "/";
+    return camRunProbeCore({ target, port, path, scene: "head", autoOpen });
+  }
+
+  async function wristBinoDispatchAndPreview() {
+    if (S.cam.probing || S.busy) return;
+    const ip = "192.168.60.1";
+    const password = ($("#wristBinoPw").value || S.pw || S.invPw || "").trim() || undefined;
+    camCloseInline();
+    const card = $("#camProbeCard");
+    card.classList.remove("hidden");
+    $("#camProbeTitle").textContent = "双目腕部录制任务下发 (192.168.60.1)";
+    $("#camProbePill").textContent = "下发中";
+    $("#camProbePill").className = "status-pill";
+    $("#camProbeMsg").textContent = "正在通过腕部热点 192.168.60.1 下发测试录制任务…";
+    $("#camProbeMeta").textContent = "";
+    $("#camProbeHint").classList.add("hidden");
+    $("#camProbeActions").classList.add("hidden");
+
+    const seq = ++S.cam.probeSeq;
+    _setCamProbeBusy(true);
+    let r;
+    try {
+      r = await post("/api/wrist/bino_record", { ip, password, action: "start" });
+    } catch (_) {
+      r = { ok: false, error: "后台接口不可用" };
+    }
+    if (seq !== S.cam.probeSeq || S.tab !== "cam") return;
+    _setCamProbeBusy(false);
+
+    if (!r || !r.ok) {
+      $("#camProbePill").textContent = "未就绪";
+      $("#camProbePill").className = "status-pill bad";
+      $("#camProbeMsg").textContent = (r && r.error) || "请确认已成功下发录制任务，设备处于录制推流状态";
+      if (r && r.hint) {
+        $("#camProbeHint").textContent = r.hint;
+        $("#camProbeHint").classList.remove("hidden");
+      }
+      toast((r && r.error) || "任务下发失败");
+      return;
+    }
+    toast(r.message || "已进入录制推流，正在打开单镜头预览");
+    await camRunProbeCore({ target: ip, scene: "bino_wrist", autoOpen: true });
+  }
+
+  async function wristBinoStopRecord() {
+    if (S.cam.probing || S.busy) return;
+    const seq = ++S.cam.probeSeq;
+    const ip = "192.168.60.1";
+    const password = ($("#wristBinoPw").value || S.pw || S.invPw || "").trim() || undefined;
+    _setCamProbeBusy(true);
+    let r;
+    try {
+      r = await post("/api/wrist/bino_record", { ip, password, action: "stop" });
+    } catch (_) {
+      r = { ok: false, error: "后台接口不可用" };
+    }
+    if (seq !== S.cam.probeSeq) return;
+    _setCamProbeBusy(false);
+    if (S.tab !== "cam") return;
+    if (r && r.ok) {
+      camCloseInline();
+      toast(r.message || "已停止测试录制");
+    } else {
+      toast((r && r.error) || "停止录制失败");
+    }
   }
 
   async function camScanHeadsets() {
@@ -1507,7 +1823,11 @@
     const inv = tab === "inv";
     const upg = tab === "upg";
     const cam = tab === "cam";
-    if (!cam) camCloseInline();
+    if (!cam) {
+      S.cam.probeSeq += 1;
+      _setCamProbeBusy(false);
+      camCloseInline();
+    }
     $("#invScreen").classList.toggle("hidden", !inv);
     $("#upgScreen").classList.toggle("hidden", !upg);
     if ($("#camScreen")) $("#camScreen").classList.toggle("hidden", !cam);
@@ -1573,14 +1893,23 @@
       for (const [k, fx] of map) html += row(k, fx.title, fx.desc, fx.level);
     }
     html += `<div class="grouptitle">更多动作（默认不勾选）</div>`;
-    for (const k of EXTRAS) {
-      const desc = {
-        restart_capd: "重启音频采集进程，不动其他服务",
-        time_sync: "优先 ntpdate，其次 ntpd -q，需要联网",
-        clean_logs: "只删 current/logs 与 logspool 下 7 天前 *.log",
-        reboot: "sync 后重启设备，安装结果才会生效",
-      }[k];
-      html += row(k, FIX_TITLE[k], desc, "confirm");
+    const fam = (S.diag && S.diag.device && S.diag.device.family) || "orbbec";
+    const extras = EXTRAS_BY_FAMILY[fam] || EXTRAS_BY_FAMILY.orbbec;
+    const descMap = {
+      phone_time_sync: "将手机当前 UTC 时间直接写入设备并存至 RTC（无外网可用）",
+      restart_capd: "重启音频采集进程，不动其他服务",
+      time_sync: "优先 NTP 校时，无外网时自动回退手机离线授时",
+      clean_logs: "只删 current/logs 与 logspool 下 7 天前 *.log",
+      six_restart_services: "依次重启六目 4 个核心 systemd 服务并验证状态",
+      six_udev_reload: "重载 video4linux udev 规则，尝试重新绑定三路相机",
+      six_clean_logs: "调用 log_cleanup.sh 并清理 7 天前日志释放空间",
+      cw_restart: "保网重启 CyberWrist 腕表采集与控制服务",
+      cw_clear_busy: "仅在未录制时清理残留的 unified.busy 占锁",
+      reboot: "sync 后重启设备，安装结果才会生效",
+    };
+    for (const k of extras) {
+      if (map.has(k)) continue;
+      html += row(k, FIX_TITLE[k] || k, descMap[k] || "", k === "phone_time_sync" ? "safe" : "confirm");
     }
     $("#fixList").innerHTML = html;
     $("#extraList").innerHTML = "";
@@ -1615,39 +1944,122 @@
 
   function renderRepairResults(results) {
     if (!results || !results.length) return;
+    const hasReboot = results.some((r) => r.key === "reboot" && r.ok);
+    const tailTip = hasReboot
+      ? "已下发重启，请等待约 30 秒设备重新上线后点击「重新体检」。"
+      : "已自动重新体检，返回结果页可看最新健康分和问题清单。";
     $("#repairResultBody").innerHTML = results.map((r) =>
       `<div class="resrow ${r.ok ? "ok" : "bad"}"><span class="dot"></span>
         <div><b>${esc(FIX_TITLE[r.key] || r.key)} · ${r.ok ? "成功" : "失败"}</b>
         <p>${esc(r.msg)}</p></div></div>`).join("") +
-      `<p class="muted" style="font-size:12px;margin-top:10px">已自动重新体检，返回结果页可看最新健康分和问题清单。</p>`;
+      `<p class="muted" style="font-size:12px;margin-top:10px">${tailTip}</p>`;
     $("#repairResult").classList.remove("hidden");
   }
 
-  async function exportReport() {
+  async function exportReport(share = false) {
     let r;
     try { r = await get("/api/report"); }
     catch (_) { toast("导出失败"); return; }
     if (r.error) { toast(r.error); return; }
+    const fname = r.filename || "体检报告.html";
+    if (share && window.AndroidDoctor && window.AndroidDoctor.shareHtml) {
+      window.AndroidDoctor.shareHtml(fname, r.html);
+      return;
+    }
     if (window.AndroidDoctor && window.AndroidDoctor.saveHtml) {
-      window.AndroidDoctor.saveHtml(r.filename || "体检报告.html", r.html);
-      toast("报告已保存到手机“下载”");
+      window.AndroidDoctor.saveHtml(fname, r.html);
       return;
     }
     const blob = new Blob([r.html], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = r.filename || "体检报告.html";
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     toast("报告已开始下载");
   }
 
+  async function openAuditSheet() {
+    $("#auditSheet").classList.remove("hidden");
+    $("#auditBody").innerHTML = `<p class="muted">正在读取运维审计记录…</p>`;
+    try {
+      const r = await get("/api/audit");
+      const entries = r.entries || [];
+      if (!entries.length) {
+        $("#auditBody").innerHTML = `<p class="muted">暂无历史修复、自检或升级记录。</p>`;
+        return;
+      }
+      const kindMap = { upgrade: "升级/模型", selfcheck: "官方自检", wrist_task: "腕部录制任务", repair: "修复" };
+      $("#auditBody").innerHTML = entries.map((e) => {
+        const tag = kindMap[e.kind] || "运维修复";
+        const rows = (e.results || []).map((x) =>
+          `<div class="audit-res ${x.ok ? "" : "bad"}">${x.ok ? "✓" : "✕"} ${esc(FIX_TITLE[x.key] || x.key)}：${esc(x.msg || "")}</div>`
+        ).join("");
+        return `<div class="audit-item">
+          <div class="audit-head"><b>${esc(tag)} · ${esc(e.host || "-")}</b><span class="muted mono">${esc(e.ts || "")}</span></div>
+          ${rows}
+        </div>`;
+      }).join("");
+    } catch (_) {
+      $("#auditBody").innerHTML = `<p class="muted" style="color:#fca5a5">读取审计记录失败</p>`;
+    }
+  }
+
+  async function runSelfcheck(withRecord) {
+    if (S.busy) return;
+    setBusy(true, withRecord ? "正在执行官方 5 秒实录自检…" : "正在执行设备官方只读自检…");
+    showLog(["调用设备端 postdeploy_check.sh ..."]);
+    let r;
+    try {
+      r = await post("/api/selfcheck", { record: !!withRecord });
+    } catch (_) {
+      r = { error: "后台不可用" };
+    }
+    setBusy(false);
+    if (r.error) { toast(r.error); return; }
+    $("#selfcheckTitle").textContent = r.ok ? "官方自检通过 ✓" : `官方自检未通过（退出码 ${r.exit_code}）`;
+    $("#selfcheckBody").innerHTML = `<pre class="selfcheck-pre">${esc(r.output || "(无输出)")}</pre>`;
+    $("#selfcheckSheet").classList.remove("hidden");
+  }
+
+  async function uploadWebPackage(file) {
+    if (!file || S.upg.running || S.busy) return;
+    const kind = S.upg.kind;
+    setBusy(true, `正在上传并校验 ${file.name}…`);
+    showLog([`上传 ${file.name} (${(file.size / 1048576).toFixed(1)} MB)...`]);
+    let r;
+    try {
+      const qs = new URLSearchParams({ kind, filename: file.name });
+      const resp = await fetch(`/api/upgrade/upload?${qs.toString()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      r = await resp.json();
+    } catch (_) {
+      r = { error: "上传失败，请检查网络连接" };
+    }
+    setBusy(false);
+    if (r.error) { toast(r.error); return; }
+    upgRenderPkg(r.pkg);
+    $("#upgPackageOptions").open = false;
+    toast(`已上传并校验：${r.pkg.filename || ("v" + r.pkg.version)}`);
+  }
+
   // 事件绑定
   document.addEventListener("click", (ev) => {
-    const t = ev.target.closest("[data-ip],[data-expand],[data-fix],[data-close],[data-tab],[data-invexpand],[data-invrow],[data-eye],[data-upg-kind],[data-quick-kind],[data-upg-mode]");
+    const t = ev.target.closest("[data-ip],[data-expand],[data-fix],[data-close],[data-tab],[data-invexpand],[data-invrow],[data-eye],[data-upg-kind],[data-quick-kind],[data-upg-mode],[data-cam-section],[data-wrist-kind],[data-copy-pw],[data-open-wifi]");
     if (!t) return;
-    if (t.dataset.eye) {
+    if (t.dataset.copyPw) {
+      copyHotspotPassword(t.dataset.copyPw);
+    } else if (t.dataset.openWifi) {
+      openSystemWifiSettings();
+    } else if (t.dataset.camSection) {
+      setCamSection(t.dataset.camSection);
+    } else if (t.dataset.wristKind) {
+      setWristKind(t.dataset.wristKind);
+    } else if (t.dataset.eye) {
       const inp = document.getElementById(t.dataset.eye);
       if (inp) inp.type = inp.type === "password" ? "text" : "password";
     } else if (t.dataset.tab) {
@@ -1702,7 +2114,13 @@
   });
   $("#pwInput").addEventListener("input", (e) => { S.pw = e.target.value; });
   $("#repairBtn").addEventListener("click", () => openRepair([]));
-  $("#reportBtn").addEventListener("click", exportReport);
+  $("#reportBtn").addEventListener("click", () => exportReport(false));
+  if ($("#shareReportBtn")) $("#shareReportBtn").addEventListener("click", () => exportReport(true));
+  if ($("#auditBtn")) $("#auditBtn").addEventListener("click", openAuditSheet);
+  if ($("#auditRefreshBtn")) $("#auditRefreshBtn").addEventListener("click", openAuditSheet);
+  if ($("#selfcheckReadBtn")) $("#selfcheckReadBtn").addEventListener("click", () => runSelfcheck(false));
+  if ($("#selfcheckRecBtn")) $("#selfcheckRecBtn").addEventListener("click", () => runSelfcheck(true));
+  if ($("#pCancelBtn")) $("#pCancelBtn").addEventListener("click", () => { pollAborted = true; });
   $("#recheckBtn").addEventListener("click", () => {
     const ip = ($("#ipInput").value || "").trim() || (S.diag && S.diag.host) || "";
     doConnect(ip);
@@ -1738,15 +2156,31 @@
     upgRenderDevices(null);
     upgSync();
   }));
-  $("#upgQuickBtn").addEventListener("click", () => upgQuickStart("bino"));
+  $("#upgQuickBtn").addEventListener("click", () => {
+    const fam = S.diag?.device?.family || "";
+    upgQuickStart((fam === "cybercap2" || fam === "cyberwrist") ? "six" : "bino");
+  });
   $("#homeUpgBtn").addEventListener("click", () => upgQuickStart(S.upg.kind));
   if ($("#resCameraBtn")) {
     $("#resCameraBtn").addEventListener("click", () => {
       const host = (S.diag && S.diag.host) || "";
+      const dev = (S.diag && S.diag.device) || {};
+      const isWrist = dev.family === "cyberwrist" || dev.role === "left" || dev.role === "right" || dev.role === "wrist" || String(dev.role) === "1" || String(dev.role) === "2" || /腕/.test(dev.role_name || "");
       setTab("cam");
-      if (host) {
-        $("#camTarget").value = host;
-        camRunProbe(true);
+      if (isWrist) {
+        setCamSection("wrist");
+        if (dev.family === "cyberwrist") {
+          setWristKind("six");
+        } else {
+          setWristKind("bino");
+        }
+        toast("请先将手机 Wi-Fi 连至腕部设备热点（密码 cyber6688）后点击预览");
+      } else {
+        setCamSection("head");
+        if (host) {
+          $("#camTarget").value = host;
+          camRunProbe(true);
+        }
       }
     });
   }
@@ -1804,12 +2238,59 @@
       const on = !$("#camInlineCard").classList.contains("is-full");
       camUpdateInlineFullscreen(on);
     });
+    if ($("#wristBinoStartBtn")) $("#wristBinoStartBtn").addEventListener("click", wristBinoDispatchAndPreview);
+    if ($("#wristBinoProbeBtn")) {
+      $("#wristBinoProbeBtn").addEventListener("click", () => {
+        camRunProbeCore({ target: "192.168.60.1", scene: "bino_wrist", autoOpen: true });
+      });
+    }
+    if ($("#wristBinoStopBtn")) $("#wristBinoStopBtn").addEventListener("click", wristBinoStopRecord);
+    if ($("#wristSixOpenBtn")) {
+      $("#wristSixOpenBtn").addEventListener("click", () => {
+        camRunProbeCore({ target: "192.168.60.1", scene: "six_wrist", autoOpen: true });
+      });
+    }
+    if ($("#wristSixProbeOnlyBtn")) {
+      $("#wristSixProbeOnlyBtn").addEventListener("click", () => {
+        camRunProbeCore({ target: "192.168.60.1", scene: "six_wrist", autoOpen: false });
+      });
+    }
   }
   window.onDoctorZip = (path) => upgPrepare(path, "bino");
   window.onDoctorPackage = (path, kind) => upgPrepare(path, kind || S.upg.kind);
+  window.onDoctorSaveResult = (ok, msg) => toast(msg || (ok ? "报告已保存" : "保存失败"));
+  window.onDoctorBackPress = () => {
+    const sheets = Array.from(document.querySelectorAll(".sheetwrap:not(.hidden)"));
+    if (sheets.length) {
+      sheets[sheets.length - 1].classList.add("hidden");
+      return "handled";
+    }
+    if (S.upg.running) {
+      toast("升级/部署进行中，请勿退出应用");
+      return "handled";
+    }
+    if (S.tab !== "doctor") {
+      setTab("doctor");
+      return "handled";
+    }
+    return "exit_confirm";
+  };
+  if (window.AndroidDoctor && AndroidDoctor.shareHtml) {
+    if ($("#shareReportBtn")) $("#shareReportBtn").classList.remove("hidden");
+    if ($("#invShareBtn")) $("#invShareBtn").classList.remove("hidden");
+  }
   if (!(window.AndroidDoctor && (AndroidDoctor.pickPackage || AndroidDoctor.pickZip))) {
     $("#upgPickBtn").classList.add("hidden");
+    if ($("#upgWebUploadBtn")) $("#upgWebUploadBtn").classList.remove("hidden");
     $("#upgManual").classList.remove("hidden");
+  }
+  if ($("#upgWebUploadBtn") && $("#upgWebFile")) {
+    $("#upgWebUploadBtn").addEventListener("click", () => $("#upgWebFile").click());
+    $("#upgWebFile").addEventListener("change", (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      ev.target.value = "";
+      if (f) uploadWebPackage(f);
+    });
   }
   if ($("#lanCopyBtn")) {
     $("#lanCopyBtn").addEventListener("click", async () => {
@@ -1824,14 +2305,19 @@
     });
   }
   if ($("#switchDevBtn")) {
-    $("#switchDevBtn").addEventListener("click", () => {
+    $("#switchDevBtn").addEventListener("click", async () => {
+      try { await post("/api/disconnect", {}); } catch (_) {}
+      S.diag = null;
+      setConn("", "未连接");
       $("#resultScreen").classList.add("hidden");
       $("#actionBar").classList.add("hidden");
       $("#connectScreen").classList.remove("hidden");
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   }
-  $("#invReportBtn").addEventListener("click", exportInvReport);
+  $("#invReportBtn").addEventListener("click", () => exportInvReport(false));
+  if ($("#invShareBtn")) $("#invShareBtn").addEventListener("click", () => exportInvReport(true));
+  if ($("#invCopyCsvBtn")) $("#invCopyCsvBtn").addEventListener("click", copyInvCsv);
   $("#invAgainBtn").addEventListener("click", () => {
     $("#invSummaryWrap").classList.add("hidden");
     $("#invBar").classList.add("hidden");
@@ -1842,19 +2328,21 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
-  // 初始化
+  // 初始化（先解析 demo 参数避免竞态）
+  const qs = new URLSearchParams(location.search);
+  if (qs.has("demo")) {
+    S.demo = true;
+  }
   const savedIp = localStorage.getItem("orbdoc_ip");
   if (savedIp) $("#ipInput").value = savedIp;
   renderRecent();
   setUpgKind("bino");
-  if (!S.demo) loadLan();
-  if (!S.demo) upgLoadBundledInfo();
-  if (!S.demo) upgResume();
-  if (!S.demo) refreshState().catch(() => {});
-
-  const qs = new URLSearchParams(location.search);
-  if (qs.has("demo")) {
-    S.demo = true;
+  if (!S.demo) {
+    loadLan();
+    upgLoadBundledInfo();
+    upgResume();
+    refreshState().catch(() => {});
+  } else {
     fetch("demo.json").then((r) => r.json()).then((d) => {
       S.diag = d;
       render();

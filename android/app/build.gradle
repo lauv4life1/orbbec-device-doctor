@@ -11,6 +11,10 @@ android {
         applicationId "com.orbbeccap.doctor"
         minSdk 29
         targetSdk 34
+        // 本文件是 2.5 的 Gradle 基线。2.7 起改用 tools/v27/repack_v27.ps1
+        // 在 2.5 底座上做「注入 DEX 补丁 + 换 web/python 资源」的增量打包，
+        // 实际交付版本号由 build_v27.py 改写 manifest 决定（2.9 / code 19）。
+        // 直接 assembleRelease 只能得到 2.5 基线，不会带上 v27 扩展功能。
         versionCode 15
         versionName "2.5"
         ndk {

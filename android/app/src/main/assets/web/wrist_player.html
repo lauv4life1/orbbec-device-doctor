@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>腕部单镜头检测</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0;height:100%;background:#040a07;color:#e6f6ee;font:13.5px/1.4 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{
+  flex:none;padding:8px 10px;background:#0b1711;border-bottom:1px solid rgba(0,230,118,.22);
+  display:flex;flex-direction:column;gap:7px;
+}
+.head-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.title-wrap{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.role-tag{
+  flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;
+  background:rgba(0,230,118,.15);color:#5efca7;border:1px solid rgba(0,230,118,.38);
+}
+.role-tag.six{background:rgba(56,189,248,.16);color:#7dd3fc;border-color:rgba(56,189,248,.4)}
+.title-wrap strong{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tools button,.tools a{
+  background:#12251c;color:#d6eee2;border:1px solid rgba(0,230,118,.26);
+  border-radius:8px;padding:5px 9px;font:inherit;font-size:12px;font-weight:600;
+  text-decoration:none;cursor:pointer;white-space:nowrap;
+}
+.tools button.on{border-color:#00e676;color:#5efca7;background:rgba(0,230,118,.16)}
+.tools button:active,.tools a:active{opacity:.8}
+main{
+  position:relative;flex:1;min-height:0;background:#020604;
+  display:flex;align-items:center;justify-content:center;overflow:hidden;
+}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#directImg{max-width:100%;max-height:100%;object-fit:contain;display:block}
+#directImg.cover{width:100%;height:100%;object-fit:cover}
+.hud-badge{
+  position:absolute;left:10px;top:10px;z-index:2;
+  padding:3px 8px;border-radius:7px;font-size:11.5px;font-weight:600;
+  background:rgba(5,14,10,.78);border:1px solid rgba(0,230,118,.28);color:#bde7d0;
+  pointer-events:none;
+}
+.overlay-note{
+  position:absolute;left:12px;right:12px;bottom:12px;z-index:2;text-align:center;
+  padding:8px 12px;border-radius:10px;font-size:12.5px;line-height:1.45;
+  background:rgba(16,20,10,.88);border:1px solid rgba(245,158,11,.42);color:#fde68a;
+  overflow-wrap:anywhere;
+}
+.overlay-note:empty{display:none}
+footer{
+  flex:none;padding:7px 12px;background:#0b1711;border-top:1px solid rgba(0,230,118,.18);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  font-size:12px;color:#9cc6b0;
+}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+body.clean header,body.clean footer,body.clean .hud-badge{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div class="head-top">
+    <div class="title-wrap">
+      <span class="role-tag" id="roleTag">腕部单镜头</span>
+      <strong id="title">腕部相机预览</strong>
+    </div>
+    <span class="mono" id="ipTag" style="font-size:11.5px;color:#87b29c;flex:none">192.168.60.1</span>
+  </div>
+  <div class="tools">
+    <button id="fitBtn" type="button">完整画面</button>
+    <button id="rotBtn" type="button">旋转 0°</button>
+    <button id="gridBtn" type="button">辅助网格</button>
+    <button id="snapBtn" type="button">抓拍</button>
+    <button id="pauseBtn" type="button">暂停</button>
+    <a id="rawLink">原生页</a>
+  </div>
+</header>
+
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <img id="directImg" hidden alt="腕部实时画面">
+  <span class="hud-badge" id="lensBadge">单镜头 · cam0</span>
+  <div class="overlay-note" id="note">正在连接腕部相机首帧…</div>
+</main>
+
+<footer>
+  <span id="status" role="status">连接中…</span>
+  <span class="mono" id="stats">—</span>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  const host = (qs.get("host") || "192.168.60.1").trim();
+  const port = (qs.get("port") || "80").trim();
+  const rawScheme = (qs.get("scheme") || "").trim();
+  const scheme = /^https?$/i.test(rawScheme) ? rawScheme.toLowerCase() : "http";
+  const scene = (qs.get("scene") || "bino_wrist").trim();
+  const streamKind = (qs.get("stream_kind") || "cybercap_preview").trim();
+  const rawParam = (qs.get("raw") || "").trim();
+  const safeRaw = /^https?:\/\//i.test(rawParam) ? rawParam : `${scheme}://${host}:${port}/`;
+  const devName = (qs.get("name") || "").trim();
+  const camId = Number(qs.get("cam") || 0) || 0;
+  const rawPeriod = Number(qs.get("refresh"));
+  const basePeriod = rawPeriod > 0 ? Math.max(250, Math.min(rawPeriod, 1200)) : 450;
+
+  const isSix = scene === "six_wrist";
+  $("roleTag").textContent = isSix ? "六目腕部" : "双目腕部";
+  if (isSix) $("roleTag").classList.add("six");
+  $("title").textContent = devName || (isSix ? "六目腕部单镜头" : "双目腕部单镜头");
+  $("ipTag").textContent = host;
+  $("rawLink").href = safeRaw;
+  $("lensBadge").textContent = `${devName ? devName + " · " : ""}单镜头`;
+
+  const cv = $("cv");
+  const directImg = $("directImg");
+  const useDirect = streamKind === "mjpeg" || streamKind === "image";
+
+  let fitCover = false;   // 腕部检测默认「完整画面」避免裁掉视野边缘
+  let showGrid = false;
+  let rotDeg = 0;         // 0 / 90 / 180 / 270
+  let paused = false;
+  let away = false;
+  let drawn = false;
+  let lastBlob = null;
+  let lastW = 0, lastH = 0;
+  let timer = null, controller = null, nextAt = 0, failures = 0, revision = 0;
+
+  async function decode(blob) {
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(blob); } catch (_) {}
+    }
+    const url = URL.createObjectURL(blob);
+    try {
+      return await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function paint(img) {
+    const iw = img.width, ih = img.height;
+    lastW = iw; lastH = ih;
+    const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const cw = Math.max(1, Math.round(cssW * dpr));
+    const ch = Math.max(1, Math.round(cssH * dpr));
+    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    const ctx = cv.getContext("2d", { alpha: false });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#020604";
+    ctx.fillRect(0, 0, cw, ch);
+
+    const swapped = (rotDeg % 180) !== 0;
+    const effW = swapped ? ih : iw;
+    const effH = swapped ? iw : ih;
+    const scale = fitCover ? Math.max(cw / effW, ch / effH) : Math.min(cw / effW, ch / effH);
+    const dw = Math.max(1, Math.round(iw * scale));
+    const dh = Math.max(1, Math.round(ih * scale));
+
+    ctx.save();
+    ctx.translate(cw / 2, ch / 2);
+    if (rotDeg) ctx.rotate((rotDeg * Math.PI) / 180);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+
+    if (showGrid) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(94,252,167,0.52)";
+      ctx.lineWidth = Math.max(1, Math.round(dpr));
+      for (let i = 1; i <= 2; i++) {
+        const gx = Math.round(cw * i / 3), gy = Math.round(ch * i / 3);
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(255,215,90,0.9)";
+      const cx = Math.round(cw / 2), cy = Math.round(ch / 2);
+      const arm = Math.round(Math.min(cw, ch) * 0.07);
+      ctx.beginPath(); ctx.moveTo(cx - arm, cy); ctx.lineTo(cx + arm, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, cy - arm); ctx.lineTo(cx, cy + arm); ctx.stroke();
+      ctx.restore();
+    }
+    drawn = true;
+  }
+
+  async function repaintCached() {
+    if (useDirect) {
+      directImg.classList.toggle("cover", fitCover);
+      directImg.style.transform = rotDeg ? `rotate(${rotDeg}deg)` : "";
+      return;
+    }
+    if (!lastBlob) return;
+    try {
+      const img = await decode(lastBlob);
+      try { paint(img); } finally { if (img.close) img.close(); }
+    } catch (_) {}
+  }
+
+  const active = () => !document.hidden && !paused && !away;
+  function schedule() {
+    clearTimeout(timer);
+    if (!useDirect && active() && !controller) {
+      timer = setTimeout(poll, Math.max(0, nextAt - performance.now()));
+    }
+  }
+
+  async function poll() {
+    if (useDirect || !active() || controller) return;
+    controller = new AbortController();
+    const signal = controller.signal;
+    const deadline = setTimeout(() => controller.abort(), 8000);
+    const gen = revision;
+    const started = performance.now();
+    let delay = basePeriod;
+    const valid = () => active() && gen === revision && !signal.aborted;
+    try {
+      const params = new URLSearchParams({ host, port, scheme, cam: String(camId), mode: "smooth", _t: Date.now() });
+      const resp = await fetch("/api/camera/frame?" + params.toString(), { cache: "no-store", signal });
+      const hdr = (k) => resp.headers.get("X-Cam-" + k);
+      if (!(resp.headers.get("Content-Type") || "").toLowerCase().includes("image/jpeg")) {
+        const info = await resp.json().catch(() => ({}));
+        delay = Math.max(delay, Number(info.cooldown_ms) || 1200);
+        if (info.recording === false && !isSix) {
+          throw new Error("双目腕部尚未开始录制，请返回确认已下发录制任务");
+        }
+        throw new Error(info.reason || info.error || "等待腕部相机出帧…");
+      }
+      const blob = await resp.blob();
+      const spent = performance.now() - started;
+      delay = Math.max(120, basePeriod - spent, Number(hdr("Cooldown-Ms")) || 0);
+      if (!valid()) return;
+      lastBlob = blob;
+      const img = await decode(blob);
+      try {
+        if (!valid()) return;
+        paint(img);
+      } finally { if (img.close) img.close(); }
+      failures = 0;
+      $("note").textContent = "";
+      $("status").textContent = hdr("Congestion") === "1" ? "单镜头预览中（弱网降频）" : "单镜头实时预览中";
+      $("stats").textContent = `${lastW}×${lastH} · ${Math.round(blob.size / 1024)} KB · ${hdr("Rtt-Ms") || Math.round(spent)} ms`;
+    } catch (err) {
+      if (!active() || gen !== revision) return;
+      failures++;
+      delay = Math.max(delay, Math.min(6000, 900 * (2 ** Math.min(failures - 1, 3))));
+      $("note").textContent = (drawn ? "保留上一帧 · " : "") + (signal.aborted ? "取帧超时，正在重试…" : (err.message || "读取画面失败"));
+      $("status").textContent = "等待重连…";
+    } finally {
+      clearTimeout(deadline);
+      nextAt = performance.now() + delay;
+      controller = null;
+      schedule();
+    }
+  }
+
+  function suspend() {
+    revision++;
+    clearTimeout(timer);
+    if (controller) controller.abort();
+  }
+
+  function stopDirect() {
+    if (useDirect) {
+      directImg.onload = null;
+      directImg.onerror = null;
+      directImg.removeAttribute("src");
+    }
+  }
+
+  function startDirect() {
+    cv.hidden = true;
+    directImg.hidden = false;
+    $("gridBtn").hidden = true;
+    directImg.classList.toggle("cover", fitCover);
+    directImg.style.transform = rotDeg ? `rotate(${rotDeg}deg)` : "";
+    const sep = safeRaw.includes("?") ? "&" : "?";
+    directImg.src = `${safeRaw}${sep}_t=${Date.now()}`;
+    directImg.onload = () => {
+      drawn = true;
+      $("note").textContent = "";
+      $("status").textContent = "单镜头直连流已打开";
+      $("stats").textContent = `${directImg.naturalWidth || 0}×${directImg.naturalHeight || 0}`;
+    };
+    directImg.onerror = () => {
+      $("note").textContent = "直连视频流加载失败，请确认腕部热点与镜头服务正常，或点右上角「原生页」查看。";
+      $("status").textContent = "加载失败";
+    };
+  }
+
+  $("fitBtn").onclick = () => {
+    fitCover = !fitCover;
+    $("fitBtn").textContent = fitCover ? "铺满画面" : "完整画面";
+    $("fitBtn").classList.toggle("on", fitCover);
+    repaintCached();
+  };
+  $("rotBtn").onclick = () => {
+    rotDeg = (rotDeg + 90) % 360;
+    $("rotBtn").textContent = `旋转 ${rotDeg}°`;
+    $("rotBtn").classList.toggle("on", rotDeg !== 0);
+    repaintCached();
+  };
+  $("gridBtn").onclick = () => {
+    showGrid = !showGrid;
+    $("gridBtn").classList.toggle("on", showGrid);
+    repaintCached();
+  };
+  $("pauseBtn").onclick = () => {
+    paused = !paused;
+    $("pauseBtn").textContent = paused ? "继续" : "暂停";
+    $("pauseBtn").classList.toggle("on", paused);
+    if (paused) {
+      suspend();
+      stopDirect();
+      $("status").textContent = "已暂停";
+    } else {
+      $("status").textContent = "恢复预览…";
+      if (useDirect) startDirect(); else schedule();
+    }
+  };
+  $("snapBtn").onclick = () => {
+    if (!drawn || (useDirect && !directImg.naturalWidth)) {
+      $("status").textContent = "尚无画面可抓拍";
+      return;
+    }
+    const fname = `wrist_${(devName || host).replace(/[^0-9A-Za-z._-]/g, "_")}_${Date.now()}.png`;
+    const saveBlob = async (blob) => {
+      if (!blob) return;
+      try {
+        const resp = await fetch("/api/camera/snapshot?filename=" + encodeURIComponent(fname), {
+          method: "POST", headers: { "Content-Type": "image/png" }, body: blob,
+        });
+        const info = await resp.json();
+        if (info && info.ok && info.saved_native) {
+          $("status").textContent = "抓拍已保存到“下载”：" + (info.filename || fname);
+          return;
+        }
+      } catch (_) {}
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      $("status").textContent = "已触发抓拍下载";
+    };
+    if (!useDirect) {
+      cv.toBlob(saveBlob, "image/png");
+    } else {
+      try {
+        const tmp = document.createElement("canvas");
+        tmp.width = directImg.naturalWidth; tmp.height = directImg.naturalHeight;
+        tmp.getContext("2d").drawImage(directImg, 0, 0);
+        tmp.toBlob((blob) => {
+          if (!blob) {
+            $("status").textContent = "直连视频流受跨域限制无法直接抓拍，请点「原生页」或系统截屏保存";
+            return;
+          }
+          saveBlob(blob);
+        }, "image/png");
+      } catch (_) {
+        $("status").textContent = "直连视频流受跨域限制无法直接抓拍，请点「原生页」或系统截屏保存";
+      }
+    }
+  };
+
+  $("stage").onclick = () => {
+    if (matchMedia("(orientation:landscape)").matches && drawn) {
+      document.body.classList.toggle("clean");
+      repaintCached();
+    }
+  };
+  matchMedia("(orientation:landscape)").addEventListener("change", (ev) => {
+    if (!ev.matches) document.body.classList.remove("clean");
+    repaintCached();
+  });
+  window.addEventListener("resize", repaintCached);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      suspend();
+      stopDirect();
+    } else if (active()) {
+      if (useDirect) startDirect(); else schedule();
+    }
+  });
+  window.addEventListener("pagehide", () => { away = true; suspend(); stopDirect(); });
+  window.addEventListener("pageshow", () => {
+    away = false;
+    if (active()) {
+      if (useDirect) startDirect(); else schedule();
+    }
+  });
+
+  if (useDirect) startDirect(); else schedule();
+})();
+</script>
+</body>
+</html>

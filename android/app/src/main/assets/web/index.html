@@ -16,7 +16,10 @@
       <small>CyberOrigin · 现场运维工作台</small>
     </div>
   </div>
-  <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
+  <div class="topbar-right">
+    <button type="button" class="mini-btn" id="auditBtn" title="查看历史运维记录">记录</button>
+    <div class="conn" id="connBadge"><i></i><span>未连接</span></div>
+  </div>
 </header>
 
 <div class="tabbar-wrap">
@@ -367,6 +370,8 @@
         默认已内置官方安装包。如需临时测试或覆盖，可从手机本地导入自定义包文件。
       </p>
       <button type="button" class="btn ghost block" id="upgPickBtn">从手机选择安装包文件</button>
+      <input type="file" id="upgWebFile" class="hidden">
+      <button type="button" class="btn ghost block hidden" id="upgWebUploadBtn">从当前浏览器上传安装包</button>
       <button type="button" class="btn ghost block hidden" id="upgUseBundled">切回默认内置包</button>
       <div id="upgManual" class="hidden">
         <label class="field">
@@ -453,6 +458,10 @@
         <button class="btn cta-upgrade block" id="upgQuickBtn">检查当前设备并升级</button>
         <button class="btn ghost block" id="resCameraBtn" type="button">实时镜头预览</button>
       </div>
+      <div class="quick-act-grid hidden" id="selfcheckRow" style="margin-top:8px">
+        <button class="btn ghost block" id="selfcheckReadBtn" type="button">官方自检（只读）</button>
+        <button class="btn ghost block" id="selfcheckRecBtn" type="button">官方 5 秒实录自检</button>
+      </div>
     </div>
 
     <div class="sec-title"><h2>问题清单</h2><span class="status-pill" id="findCount"></span></div>
@@ -464,10 +473,16 @@
 
   <!-- 实时镜头预览与检测页 -->
   <section id="camScreen" class="hidden">
-    <div class="hero panel-hero">
-      <div class="eyebrow">LIVE CAMERA &amp; INSPECTION · 镜头预览</div>
-      <h1>实时镜头与检测</h1>
-      <p>自动识别局域网或头戴热点连接，先探活镜头服务再在 App 内直接加载实时画面。</p>
+    <!-- 顶部入口分流：头戴在线预览 vs 腕部测试预览 -->
+    <div class="cam-mode-switcher" role="tablist" aria-label="选择预览部位">
+      <button type="button" class="cam-mode-btn active" data-cam-section="head" role="tab" aria-selected="true">
+        <b>头戴在线预览</b>
+        <small>兼容双目 / 六目头戴</small>
+      </button>
+      <button type="button" class="cam-mode-btn" data-cam-section="wrist" role="tab" aria-selected="false">
+        <b>腕部测试预览</b>
+        <small>双目任务 / 六目直连</small>
+      </button>
     </div>
 
     <div class="card cam-net-card">
@@ -478,42 +493,147 @@
         </div>
         <button type="button" class="btn ghost sm" id="camCtxRefreshBtn">刷新网络</button>
       </div>
-      <p class="muted desc" id="camNetDesc" style="margin:8px 0 0">支持普通路由器局域网 Wi-Fi，也支持直连头戴 AP 热点（192.168.50.1）。</p>
+      <p class="muted desc" id="camNetDesc" style="margin:8px 0 0">支持局域网 Wi-Fi、头戴热点（192.168.50.1）与腕部热点（192.168.60.1）。</p>
+      <div class="wifi-helper-bar">
+        <div class="wifi-pw-box">
+          <span>默认热点密码</span>
+          <code class="mono">cyber6688</code>
+        </div>
+        <div class="wifi-helper-btns">
+          <button type="button" class="mini-btn" data-copy-pw="cyber6688">一键复制密码</button>
+          <button type="button" class="mini-btn accent" data-open-wifi="1">打开 Wi-Fi 设置</button>
+        </div>
+      </div>
     </div>
 
-    <div class="card">
-      <form id="camForm">
-        <label class="field">
-          <span>目标头戴 IP 或预览 URL</span>
-          <input id="camTarget" class="mono" autocomplete="off" placeholder="例如 192.168.50.1 或 http://192.168.2.108:8080/stream">
-        </label>
-        <div class="cam-chips">
-          <button type="button" class="cam-chip" id="camApChip">热点默认 192.168.50.1</button>
-          <button type="button" class="cam-chip hidden" id="camActiveChip"></button>
-          <button type="button" class="cam-chip" id="camScanBtn">扫描头戴设备</button>
+    <!-- 子视图 1：头戴在线预览（兼容双目 & 六目头戴，复用原有逻辑） -->
+    <div id="camHeadPanel">
+      <div class="hero panel-hero cam-compact-hero">
+        <div class="eyebrow">HEADSET LIVE PREVIEW · 兼容双目 &amp; 六目头戴</div>
+        <h1>头戴在线预览</h1>
+        <p>连接对应网络/热点（默认密码 <code class="mono">cyber6688</code>），并确保<strong>头戴已开始录制</strong>后查看实时画面。</p>
+      </div>
+
+      <div class="compat-banner cam-prereq-banner">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>
+        <div>
+          <b>头戴预览前置条件（双目 / 六目通用）</b>
+          <small>热点直连默认网关为 <code class="mono">192.168.50.1</code>（亦支持同局域网扫描 IP）；请确认头戴已进入录制状态后再查看在线画面。</small>
         </div>
-        <div id="camRecentRow" class="cam-chips hidden"></div>
-        <details class="disclosure" id="camAdvDetails">
-          <summary>端口与路径高级配置（默认 HTTP 80 /）</summary>
-          <div class="cam-adv-grid">
-            <label class="field">
-              <span>自定义端口</span>
-              <input id="camPort" class="mono" inputmode="numeric" placeholder="留空自动探测 80/8080">
-            </label>
-            <label class="field">
-              <span>路径（Path）</span>
-              <input id="camPath" class="mono" value="/" placeholder="/">
-            </label>
+      </div>
+
+      <div class="card">
+        <form id="camForm">
+          <label class="field">
+            <span>目标头戴 IP 或预览 URL</span>
+            <input id="camTarget" class="mono" autocomplete="off" placeholder="例如 192.168.50.1 或 http://192.168.2.108:8080/stream">
+          </label>
+          <div class="cam-chips">
+            <button type="button" class="cam-chip" id="camApChip">头戴热点 192.168.50.1</button>
+            <button type="button" class="cam-chip hidden" id="camActiveChip"></button>
+            <button type="button" class="cam-chip" id="camScanBtn">扫描头戴设备</button>
           </div>
-        </details>
-        <div class="cam-btn-row">
-          <button type="submit" class="btn primary block" id="camOpenBtn">检测并打开实时镜头</button>
-          <button type="button" class="btn ghost block" id="camProbeOnlyBtn">仅测连通性</button>
-        </div>
-      </form>
-      <div id="camFoundList" class="cam-found-list"></div>
+          <div id="camRecentRow" class="cam-chips hidden"></div>
+          <details class="disclosure" id="camAdvDetails">
+            <summary>端口与路径高级配置（默认 HTTP 80 /）</summary>
+            <div class="cam-adv-grid">
+              <label class="field">
+                <span>自定义端口</span>
+                <input id="camPort" class="mono" inputmode="numeric" placeholder="留空自动探测 80/8080">
+              </label>
+              <label class="field">
+                <span>路径（Path）</span>
+                <input id="camPath" class="mono" value="/" placeholder="/">
+              </label>
+            </div>
+          </details>
+          <div class="cam-btn-row">
+            <button type="submit" class="btn primary block" id="camOpenBtn">检测并打开实时镜头</button>
+            <button type="button" class="btn ghost block" id="camProbeOnlyBtn">仅测连通性</button>
+          </div>
+        </form>
+        <div id="camFoundList" class="cam-found-list"></div>
+      </div>
     </div>
 
+    <!-- 子视图 2：腕部测试预览（双目 / 六目独立分流） -->
+    <div id="camWristPanel" class="hidden">
+      <div class="hero panel-hero cam-compact-hero">
+        <div class="eyebrow">WRIST TEST PREVIEW · 腕部独立测试预览</div>
+        <h1>腕部测试预览</h1>
+        <p>请根据现场腕部硬件类型切换入口，避免混淆热点规则与录制前置条件。</p>
+      </div>
+
+      <div class="wrist-kind-tabs" role="tablist" aria-label="选择腕部设备类型">
+        <button type="button" class="wrist-tab active" data-wrist-kind="bino" role="tab" aria-selected="true">
+          <span class="kind-pill">双目</span>
+          <b>双目腕部</b>
+          <small>热点直连 · 需下发录制任务</small>
+        </button>
+        <button type="button" class="wrist-tab" data-wrist-kind="six" role="tab" aria-selected="false">
+          <span class="kind-pill six">六目</span>
+          <b>六目腕部</b>
+          <small>直连 192.168.60.1 · 免任务即看</small>
+        </button>
+      </div>
+
+      <!-- 分支 A：双目腕部测试预览（仅手机直连腕部热点 192.168.60.1） -->
+      <div class="card" id="wristBinoCard">
+        <div class="rowhead" style="margin-bottom:8px">
+          <h3>双目腕部（奥比）单镜头预览</h3>
+          <span class="status-pill warn">需先下发录制任务</span>
+        </div>
+        <div class="wrist-steps">
+          <div><span class="step-num">1</span><span>请将手机 Wi-Fi <strong>直连目标双目腕部自身热点</strong>（默认密码 <code class="mono">cyber6688</code>，无需连接共同路由器或头戴热点）。</span></div>
+          <div><span class="step-num">2</span><span>点击下方「下发测试录制任务并预览」自动进入推流并打开<strong>单镜头检测画面</strong>（若已下发任务可直接点「已下发任务，直接预览」）。</span></div>
+        </div>
+        <div class="locked-ip-bar">
+          <span>腕部热点固定网关（仅热点直连）</span>
+          <b class="mono">192.168.60.1</b>
+        </div>
+        <details class="disclosure" id="wristBinoCreds" style="margin-top:8px">
+          <summary>设备 SSH 密码（用于一键下发测试录制，默认 cyber2077）</summary>
+          <label class="field" style="margin-top:8px">
+            <span>SSH 密码</span>
+            <div class="input-wrap has-eye">
+              <input id="wristBinoPw" type="password" autocomplete="off" placeholder="留空使用默认 cyber2077">
+              <button type="button" class="eye-btn" data-eye="wristBinoPw" aria-label="显示或隐藏密码">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </label>
+        </details>
+        <div class="btn-stack" style="margin-top:10px">
+          <button type="button" class="btn primary block" id="wristBinoStartBtn">下发测试录制任务并预览</button>
+          <div class="cam-btn-row" style="margin-top:0">
+            <button type="button" class="btn ghost block" id="wristBinoProbeBtn">已下发任务，直接预览</button>
+            <button type="button" class="btn ghost block" id="wristBinoStopBtn">停止测试录制</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 分支 B：六目腕部测试预览（仅手机直连腕部热点 192.168.60.1） -->
+      <div class="card hidden" id="wristSixCard">
+        <div class="rowhead" style="margin-bottom:8px">
+          <h3>六目腕部（CyberWrist）单镜头预览</h3>
+          <span class="status-pill ok">免录制任务 · 即连即看</span>
+        </div>
+        <div class="wrist-steps">
+          <div><span class="step-num">1</span><span>请将手机 Wi-Fi <strong>直连对应六目腕部自身热点</strong>（默认密码 <code class="mono">cyber6688</code>，请勿连接共同路由器或头戴热点 <code class="mono">192.168.50.1</code>）。</span></div>
+          <div><span class="step-num">2</span><span><strong>无需下发录制任务</strong>，连上热点后直接进入<strong>单镜头检测画面</strong>查看实时视频。</span></div>
+        </div>
+        <div class="locked-ip-bar">
+          <span>腕部热点固定网关（仅热点直连）</span>
+          <b class="mono">192.168.60.1</b>
+        </div>
+        <div class="cam-btn-row">
+          <button type="button" class="btn primary block" id="wristSixOpenBtn">立即连接预览 (192.168.60.1)</button>
+          <button type="button" class="btn ghost block" id="wristSixProbeOnlyBtn">仅测连通性</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通用探活结果卡 & 内嵌预览容器（头戴 / 双目腕部 / 六目腕部 100% 复用） -->
     <div class="card cam-probe-card hidden" id="camProbeCard">
       <div class="rowhead">
         <h3 id="camProbeTitle">连通性与流服务校验</h3>
@@ -547,7 +667,7 @@
 
   <footer class="brand-footer">
     <img src="cyberorigin-logo.jpg" alt="CyberOrigin">
-    <span>CyberOrigin Hardware Ops · 设备医生 v2.5</span>
+    <span>CyberOrigin Hardware Ops · 设备医生 v2.9</span>
   </footer>
 </main>
 
@@ -555,11 +675,14 @@
 <footer class="actionbar hidden" id="actionBar">
   <button class="btn primary" id="repairBtn">一键修复</button>
   <button class="btn ghost" id="reportBtn">导出报告</button>
+  <button class="btn ghost hidden" id="shareReportBtn">分享</button>
   <button class="btn ghost" id="recheckBtn">重新体检</button>
 </footer>
 
 <footer class="actionbar hidden" id="invBar">
   <button class="btn primary" id="invReportBtn">导出核验报告</button>
+  <button class="btn ghost hidden" id="invShareBtn">分享</button>
+  <button class="btn ghost" id="invCopyCsvBtn">复制CSV</button>
   <button class="btn ghost" id="invAgainBtn">再查一次</button>
 </footer>
 
@@ -570,6 +693,7 @@
     <div class="ptext">
       <b id="pTitle">正在连接…</b>
       <div class="plog" id="pLog"></div>
+      <button type="button" class="mini-btn hidden" id="pCancelBtn" style="margin-top:8px">停止等待</button>
     </div>
   </div>
 </div>
@@ -621,6 +745,24 @@
     <div class="sheetbar"><h2 id="upgResultTitle">执行结果</h2><button class="close" data-close="upgResult">✕</button></div>
     <div class="sheetbody" id="upgResultBody"></div>
     <div class="sheetfoot"><button class="btn ghost" id="upgResultRefresh">复核结果</button><button class="btn primary" data-close="upgResult">知道了</button></div>
+  </div>
+</div>
+
+<!-- 运维审计记录弹层 -->
+<div class="sheetwrap hidden" id="auditSheet" role="dialog" aria-modal="true" aria-labelledby="auditTitle">
+  <div class="sheet">
+    <div class="sheetbar"><h2 id="auditTitle">运维审计记录</h2><button class="close" data-close="auditSheet">✕</button></div>
+    <div class="sheetbody" id="auditBody"><p class="muted">正在读取记录…</p></div>
+    <div class="sheetfoot"><button class="btn ghost" id="auditRefreshBtn">刷新</button><button class="btn primary" data-close="auditSheet">关闭</button></div>
+  </div>
+</div>
+
+<!-- 设备官方自检结果弹层 -->
+<div class="sheetwrap hidden" id="selfcheckSheet" role="dialog" aria-modal="true" aria-labelledby="selfcheckTitle">
+  <div class="sheet">
+    <div class="sheetbar"><h2 id="selfcheckTitle">设备官方自检结果</h2><button class="close" data-close="selfcheckSheet">✕</button></div>
+    <div class="sheetbody" id="selfcheckBody"></div>
+    <div class="sheetfoot single"><button class="btn primary" data-close="selfcheckSheet">知道了</button></div>
   </div>
 </div>
 

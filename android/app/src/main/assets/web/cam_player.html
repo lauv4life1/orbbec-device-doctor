@@ -10,14 +10,19 @@ header strong{margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-spa
 select,button,a{background:#172920;color:#d5e9df;border:1px solid #375244;border-radius:6px;padding:4px 7px;font:inherit;text-decoration:none}
 main{display:flex;align-items:stretch;gap:2px;flex:1;min-height:0}
 figure{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;flex:1;min-width:0;min-height:0;background:#020604;margin:0}
-canvas{display:block;width:100%;height:100%;object-fit:contain}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
+@media (orientation:portrait){main[data-dual="1"]{flex-direction:column}}
 figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius:5px;padding:2px 6px;font-size:12px}
 .note{position:absolute;bottom:6px;left:6px;right:6px;text-align:center;color:#ffe9ad;background:#16190bdb;border-radius:4px;font-size:12px;overflow-wrap:anywhere}
 .note:empty{display:none}footer{color:#adccbb;justify-content:space-between;font-size:12px}
+body.clean-view header,body.clean-view footer,body.clean-view figcaption,body.clean-view .note{display:none}
+body.clean-view{min-height:0}
 </style></head><body>
 <header><strong id="title">实时镜头</strong><a id="raw">原生页 / 导出</a>
 <select id="view" aria-label="镜头视角"></select>
-<span>腕部稳连优先</span>
+<button id="fitMode" type="button" title="切换铺满裁切或完整画面">铺满</button>
+<button id="gridBtn" type="button" title="显示或隐藏居中对齐网格">网格</button>
+<button id="snapBtn" type="button" title="保存当前画面截图">抓拍</button>
 <button id="pause" type="button">暂停</button></header>
 <main id="stage"></main><footer><span id="status" role="status">等待画面</span><span id="stats"></span></footer>
 <script>
@@ -27,9 +32,12 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
   const qs = new URLSearchParams(location.search);
   const host = qs.get("host") || "192.168.50.1";
   const port = qs.get("port") || "80";
-  const scheme = qs.get("scheme") || "http";
+  const rawScheme = (qs.get("scheme") || "").trim();
+  const scheme = /^https?$/i.test(rawScheme) ? rawScheme.toLowerCase() : "http";
   el("title").textContent = qs.get("name") || host;
-  el("raw").href = qs.get("raw") || scheme + "://" + host + ":" + port + "/";
+  const rawParam = (qs.get("raw") || "").trim();
+  const safeRaw = /^https?:\/\//i.test(rawParam) ? rawParam : (scheme + "://" + host + ":" + port + "/");
+  el("raw").href = safeRaw;
   let cams;
   try { cams = JSON.parse(qs.get("cams")); } catch (_) {}
   if (!Array.isArray(cams) || !cams.length) cams = [{id:0,name:"左目"},{id:1,name:"右目"}];
@@ -55,6 +63,59 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
   }
   let sources, panels, cursor, revision = 0, failures = 0;
   let timer, controller, nextAt = 0, paused = false, away = false;
+  let fitCover = true, showGrid = false;
+  const stage = el("stage");
+  let controlsPort, controlsTimer, lastControlsMode;
+
+  function showControls() {
+    clearTimeout(controlsTimer);
+    controlsTimer = null;
+    document.body.classList.remove("clean-view");
+    if (!controlsPort) return;
+    const dual = panels.length === 2;
+    const mode = dual ? "dual-controls" : "single";
+    if (mode !== lastControlsMode) {
+      lastControlsMode = mode;
+      controlsPort.postMessage(mode);
+    }
+    if (dual) {
+      stage.tabIndex = 0;
+      stage.setAttribute("aria-label", "点按画面显示预览控制栏");
+    } else {
+      stage.removeAttribute("tabindex");
+      stage.removeAttribute("aria-label");
+    }
+    scheduleCleanView();
+  }
+
+  function scheduleCleanView() {
+    // 只在横屏双目下闲置隐藏；竖屏还要操作镜头和暂停，控制栏保持常显。
+    if (!controlsPort || controlsTimer || lastControlsMode !== "dual-controls" || document.hidden
+        || !matchMedia("(orientation:landscape)").matches || !panels.some(panel => panel.drawn)) return;
+    controlsTimer = setTimeout(() => {
+      controlsTimer = null;
+      if (document.hidden || document.activeElement === el("view")) return;
+      lastControlsMode = "dual-clean";
+      document.body.classList.add("clean-view");
+      controlsPort.postMessage(lastControlsMode);
+    }, 5000);
+  }
+
+  window.addEventListener("message", event => {
+    if (event.source !== null || event.data !== "device-doctor-camera-controls" || !event.ports[0]) return;
+    if (controlsPort) controlsPort.close();
+    controlsPort = event.ports[0];
+    lastControlsMode = null;
+    showControls();
+  });
+  document.addEventListener("click", showControls);
+  stage.addEventListener("keydown", event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    showControls();
+  });
+  el("view").addEventListener("blur", scheduleCleanView);
+
   function layout() {
     revision++;
     cursor = 0;
@@ -74,11 +135,14 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
         note.textContent = "等待首帧";
         box.append(canvas,label,note);
         el("stage").append(box);
-        panels.push({cam,eye,canvas,note,drawn:false,needsPaint:true});
+        panels.push({cam,eye,canvas,note,drawn:false,needsPaint:true,lastBlob:null});
       }
     }
     el("status").textContent = paused ? "已暂停" : "等待画面";
     el("stats").textContent = "";
+    // 竖屏时双目改为上下排布，单目仍占满整屏。
+    stage.dataset.dual = panels.length === 2 ? "1" : "0";
+    showControls();
   }
   async function decode(blob) {
     if (window.createImageBitmap) {
@@ -104,13 +168,39 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
       x = eye === 0 ? strip : mid;
       width = (eye === 0 ? mid : iw) - x;
     }
-    const scale = Math.min(1, 1280 / width, 960 / ih,
-      Math.max(1,canvas.clientWidth) * Math.min(devicePixelRatio || 1,2) / width);
-    const w = Math.max(1,Math.round(width * scale)), h = Math.max(1,Math.round(ih * scale));
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    // 画布铺满整个格子，位图尺寸跟随格子，超出像素预算时降采样。
+    const cssW = Math.max(1, canvas.clientWidth), cssH = Math.max(1, canvas.clientHeight);
+    const factor = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1200 * 900 / (cssW * cssH)));
+    const cw = Math.max(1, Math.round(cssW * factor)), ch = Math.max(1, Math.round(cssH * factor));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     const ctx = canvas.getContext("2d",{alpha:false});
-    ctx.setTransform(cam.rot ? -1 : 1,0,0,cam.rot ? -1 : 1,cam.rot ? w : 0,cam.rot ? h : 0);
+    // 铺满(cover)按填满一边放大裁切；完整(contain)保留全视野边缘便于光学标定与查遮挡。
+    const fit = fitCover ? Math.max(cw / width, ch / ih) : Math.min(cw / width, ch / ih);
+    const w = Math.max(1, Math.round(width * fit)), h = Math.max(1, Math.round(ih * fit));
+    const dx = Math.round((cw - w) / 2), dy = Math.round((ch - h) / 2);
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.fillStyle = "#020604";
+    ctx.fillRect(0,0,cw,ch);
+    ctx.save();
+    ctx.translate(dx + (cam.rot ? w : 0), dy + (cam.rot ? h : 0));
+    ctx.scale(cam.rot ? -1 : 1, cam.rot ? -1 : 1);
     ctx.drawImage(img,x,0,width,ih,0,0,w,h);
+    ctx.restore();
+    if (showGrid) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(94,252,167,0.52)";
+      ctx.lineWidth = Math.max(1, Math.round(devicePixelRatio || 1));
+      for (let i = 1; i <= 2; i++) {
+        const gx = Math.round(cw * i / 3), gy = Math.round(ch * i / 3);
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, ch); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cw, gy); ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(255,215,90,0.85)";
+      const cx = Math.round(cw / 2), cy = Math.round(ch / 2), arm = Math.round(Math.min(cw, ch) * 0.06);
+      ctx.beginPath(); ctx.moveTo(cx - arm, cy); ctx.lineTo(cx + arm, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, cy - arm); ctx.lineTo(cx, cy + arm); ctx.stroke();
+      ctx.restore();
+    }
     panel.drawn = true;
   }
   const active = () => !document.hidden && !paused && !away;
@@ -148,7 +238,7 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
         const img = await decode(blob);
         try {
           if (!valid()) return;
-          for (const p of targets) paint(p,img);
+          for (const p of targets) { p.lastBlob = blob; paint(p,img); }
         } finally { if (img.close) img.close(); }
       }
       failures = 0;
@@ -156,6 +246,7 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
       el("status").textContent = header("Congestion") === "1" ? "连接较慢，已降低刷新频率" :
         (sources.length > 1 ? "双目依次更新" : "画面已连接");
       el("stats").textContent = Math.round(blob.size / 1024) + " KB · 拉取 " + (header("Rtt-Ms") || "–") + " ms";
+      scheduleCleanView();
     } catch (err) {
       if (!active() || generation !== revision) return;
       targets.forEach(p => { p.needsPaint = true; });
@@ -181,13 +272,78 @@ figcaption{position:absolute;left:6px;top:5px;background:#08150edb;border-radius
     }
   }
   el("view").onchange = () => { layout(); schedule(); };
+  // 旋转或窗口尺寸变化后按新的格子尺寸重绘一次，避免位图被拉伸。
+  window.addEventListener("resize", () => {
+    for (const p of panels) p.needsPaint = true;
+    schedule();
+  });
+  // 转回竖屏时立刻把控制栏叫回来，别留下无法操作的纯画面。
+  matchMedia("(orientation:landscape)").addEventListener("change", showControls);
+  async function repaintCached() {
+    for (const p of panels) {
+      p.needsPaint = true;
+      if (p.lastBlob) {
+        try {
+          const img = await decode(p.lastBlob);
+          try { paint(p, img); } finally { if (img.close) img.close(); }
+        } catch (_) {}
+      }
+    }
+    schedule();
+  }
+  el("fitMode").onclick = () => {
+    fitCover = !fitCover;
+    el("fitMode").textContent = fitCover ? "铺满" : "完整";
+    repaintCached();
+  };
+  el("gridBtn").onclick = () => {
+    showGrid = !showGrid;
+    el("gridBtn").style.borderColor = showGrid ? "#00e676" : "";
+    repaintCached();
+  };
+  el("snapBtn").onclick = () => {
+    const drawn = panels.filter(p => p.drawn && p.canvas.width > 0);
+    if (!drawn.length) { el("status").textContent = "尚无画面可抓拍"; return; }
+    const out = document.createElement("canvas");
+    out.width = drawn.reduce((s, p) => s + p.canvas.width, 0);
+    out.height = Math.max(...drawn.map(p => p.canvas.height));
+    const octx = out.getContext("2d");
+    let ox = 0;
+    for (const p of drawn) { octx.drawImage(p.canvas, ox, 0); ox += p.canvas.width; }
+    const fname = "cam_" + host.replace(/[^0-9A-Za-z._-]/g, "_") + "_" + Date.now() + ".png";
+    out.toBlob(async blob => {
+      if (!blob) return;
+      try {
+        const resp = await fetch("/api/camera/snapshot?filename=" + encodeURIComponent(fname), {
+          method: "POST",
+          headers: { "Content-Type": "image/png" },
+          body: blob,
+        });
+        const info = await resp.json();
+        if (info && info.ok && info.saved_native) {
+          el("status").textContent = "抓拍已保存到“下载”：" + (info.filename || fname);
+          return;
+        }
+      } catch (_) {}
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      el("status").textContent = "已触发抓拍下载";
+    }, "image/png");
+  };
   el("pause").onclick = () => {
     paused = !paused;
     el("pause").textContent = paused ? "继续" : "暂停";
     if (paused) { suspend(); el("status").textContent = "已暂停"; }
     else { el("status").textContent = "等待更新"; schedule(); }
   };
-  document.addEventListener("visibilitychange", () => { if (document.hidden) suspend(); else schedule(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) suspend();
+    else { schedule(); scheduleCleanView(); }
+  });
   window.addEventListener("pagehide", () => { away = true; suspend(); });
   window.addEventListener("pageshow", () => { away = false; schedule(); });
   layout(); schedule();
